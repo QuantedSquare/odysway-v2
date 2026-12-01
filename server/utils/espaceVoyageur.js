@@ -3,9 +3,12 @@
 // PUR : aucun import automatique de Nitro, testé par
 // tests/unit/espaceVoyageur.test.mjs (`npm run test:unit`).
 
-// Le solde est dû 60 jours avant le départ (maquette validée : « soit 60 jours
-// avant le départ »). Aucune règle n'existait dans le code avant l'espace.
-const ECHEANCE_SOLDE_JOURS = 60
+// Le solde est dû 30 jours avant le départ, 45 pour le Pérou : la règle que
+// les relances AC écrivent aux clients (automatisations « Solde en retard » et
+// « Solde Pérou J-45 ») et que l'annulation applique. Choix d'Odysway du
+// 22/10/2026, à la place de l'hypothèse J-60 de la maquette.
+const ECHEANCE_SOLDE_JOURS = 30
+const ECHEANCE_SOLDE_JOURS_PEROU = 45
 
 const CHAMPS_VOYAGEURS = Array.from({ length: 15 }, (_, i) => `traveler${i + 1}`)
 
@@ -24,6 +27,15 @@ const motifEmailExact = email => String(email).trim().replace(/[\\%_]/g, c => `\
 
 const sansAccents = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
 const cleNom = s => sansAccents(s).toLowerCase().replace(/[^a-z]/g, '')
+
+// Miroir AC : iso 'PE' ou 'PER', parfois seulement le pays.
+const versPerou = ({ iso, pays } = {}) => {
+  const i = String(iso || '').trim().toUpperCase()
+  if (i) return i === 'PE' || i === 'PER'
+  return cleNom(pays) === 'perou'
+}
+
+const delaiSolde = destination => (versPerou(destination) ? ECHEANCE_SOLDE_JOURS_PEROU : ECHEANCE_SOLDE_JOURS)
 
 const DATE_FR = /^(\d{2})\/(\d{2})\/(\d{4})$/
 const DATE_ISO = /^(\d{4})-(\d{2})-(\d{2})$/
@@ -77,6 +89,25 @@ const slotTitulaire = (voyageurs, contact) => {
   return trouve ? trouve.slot : null
 }
 
+/**
+ * La place du titulaire : celle qu'il a désignée (« C'est moi »,
+ * deal_travelers.holder_manuel) si elle est toujours dans AC, sinon celle qui
+ * porte son nom.
+ */
+const slotTitulaireChoisi = (voyageurs, contact, slotChoisi) => {
+  const choisi = Number(slotChoisi)
+  if (Number.isInteger(choisi) && voyageurs.some(v => v.slot === choisi)) return choisi
+  return slotTitulaire(voyageurs, contact)
+}
+
+/**
+ * Le titulaire peut-il dire « C'est moi » sur cette place ? Pas sur celle d'un
+ * autre compte, ni sur une place invitée à une autre adresse.
+ */
+const peutSeDesigner = ({ place, clientId, clientEmail }) => Boolean(place)
+  && (!place.user_id || place.user_id === clientId)
+  && (!place.email || place.email === normaliserEmail(clientEmail))
+
 /** "Camille R." — seul nom montré aux autres voyageurs du départ. */
 const nomPublic = (firstname, lastname) => {
   const p = String(firstname || '').trim()
@@ -112,14 +143,16 @@ const ajouterJours = (iso, n) => {
 /**
  * Ce qui reste à payer et pour quand. Montants en EUROS (le miroir AC les
  * stocke ainsi). `statut` : 'solde' | 'a_regler' | 'en_retard' | 'inconnu'.
+ * `iso` / `pays` : la destination, qui fixe le délai (voir delaiSolde).
  */
-const situationPaiement = ({ totalValue, totalPaid, restToPay, departureDate, aujourdhui }) => {
+const situationPaiement = ({ totalValue, totalPaid, restToPay, departureDate, aujourdhui, iso, pays }) => {
   const total = Number.isFinite(Number(totalValue)) && totalValue !== null ? Number(totalValue) : null
   const paye = Number.isFinite(Number(totalPaid)) && totalPaid !== null ? Number(totalPaid) : null
   let reste = Number.isFinite(Number(restToPay)) && restToPay !== null ? Number(restToPay) : null
   if (reste === null && total !== null && paye !== null) reste = Math.max(0, total - paye)
   const depart = jour(departureDate)
-  const echeance = depart ? ajouterJours(depart, -ECHEANCE_SOLDE_JOURS) : null
+  const delai = delaiSolde({ iso, pays })
+  const echeance = depart ? ajouterJours(depart, -delai) : null
 
   let statut = 'inconnu'
   if (reste !== null) {
@@ -132,10 +165,57 @@ const situationPaiement = ({ totalValue, totalPaid, restToPay, departureDate, au
     paye,
     reste: reste === null ? null : Math.round(reste * 100) / 100,
     echeance,
-    delaiJours: ECHEANCE_SOLDE_JOURS,
+    delaiJours: delai,
     joursAvantEcheance: echeance ? ecartJours(aujourdhui, echeance) : null,
     statut,
   }
+}
+
+/**
+ * Ligne du journal d'encaissements d'Ulysse (`ulysse.encaissements`, montants
+ * en euros) → ligne de l'historique, ou `null` si elle n'y a pas sa place :
+ *   - archivée ;
+ *   - saisie pas encore reportée dans AC (`ac_le` vide) : absente de « Déjà
+ *     réglé », elle le contredirait ;
+ *   - reprise à confirmer : l'écart relevé entre Total payé et Stripe + Alma,
+ *     moyen et date inconnus — compté dans `horsListe`, jamais montré comme
+ *     un paiement.
+ * Le journal ne contient que l'argent passé hors de Stripe et d'Alma (une
+ * reprise EST Total payé − Stripe − Alma) : aucun doublon possible avec eux.
+ */
+const ligneEncaissement = (e) => {
+  if (!e || e.archived) return null
+  const reporte = e.origine === 'saisie' && !!e.ac_le
+  const confirmee = e.origine === 'reprise' && e.statut === 'confirme' && e.moyen !== 'inconnu'
+  if (!reporte && !confirmee) return null
+  return { le: e.recu_le || null, montant: Number(e.montant) || 0, rembourse: 0, moyen: e.moyen, statut: 'paye', via: 'Hors ligne' }
+}
+
+const arrondi = n => Math.round(n * 100) / 100
+
+/**
+ * Historique des paiements du titulaire : Stripe, Alma et journal hors ligne
+ * d'Ulysse, payés ou en attente, par date. `horsListe` : ce que « Déjà réglé »
+ * (Total payé d'AC, `paye`) compte au-delà des lignes reçues — la même égalité
+ * que le Docteur d'Ulysse (ARG-04). `null` si une source manque ou s'il n'y a
+ * rien d'autre.
+ * @param {{ stripe: object, alma: object, journal: object }} sources chacune `{ disponible, paiements | lignes }`
+ * @param {number|null} paye
+ */
+const historiquePaiements = ({ stripe, alma, journal }, paye) => {
+  const lignes = [
+    ...(stripe?.paiements || []).map(p => ({ ...p, via: 'Stripe' })),
+    ...(alma?.paiements || []).map(p => ({ ...p, via: 'Alma' })),
+  ]
+    .filter(p => p.statut === 'paye' || p.statut === 'en_attente')
+    .map(p => ({ le: p.le, montant: p.montant, rembourse: p.rembourse || 0, moyen: p.moyen || null, statut: p.statut, via: p.via }))
+  lignes.push(...(journal?.lignes || []).map(ligneEncaissement).filter(Boolean))
+  lignes.sort((a, b) => String(a.le).localeCompare(String(b.le)))
+
+  const complet = !!(stripe?.disponible && alma?.disponible && journal?.disponible)
+  const recu = lignes.filter(p => p.statut === 'paye').reduce((t, p) => t + p.montant - p.rembourse, 0)
+  const ecart = complet && paye !== null && paye !== undefined ? arrondi(Number(paye) - recu) : 0
+  return { complet, paiements: lignes, horsListe: ecart > 0.009 ? ecart : null }
 }
 
 const STATUTS_EXCLUS = ['Perdu', 'Supprimé']
@@ -200,6 +280,8 @@ const resumeDossier = ({ deal, role, reservation, date }, aujourdhui, { contact 
           restToPay: deal.rest_to_pay,
           departureDate,
           aujourdhui,
+          iso: deal.iso,
+          pays: deal.country,
         })
       : null,
   }
@@ -207,6 +289,8 @@ const resumeDossier = ({ deal, role, reservation, date }, aujourdhui, { contact 
 
 export default {
   ECHEANCE_SOLDE_JOURS,
+  ECHEANCE_SOLDE_JOURS_PEROU,
+  delaiSolde,
   aujourdhuiParis,
   titreVoyage,
   resumeDossier,
@@ -217,9 +301,14 @@ export default {
   lireVoyageur,
   voyageursDuDeal,
   slotTitulaire,
+  slotTitulaireChoisi,
+  peutSeDesigner,
+  cleNom,
   nomPublic,
   etatVoyage,
   situationPaiement,
+  ligneEncaissement,
+  historiquePaiements,
   dealVisible,
   ecartJours,
 }

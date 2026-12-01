@@ -88,28 +88,59 @@ production avant d'ouvrir l'espace**.
 ## 3. Avant d'ouvrir l'espace aux clients
 
 1. **Ulysse** : pousser et déployer `claude/members-email-exact`.
-2. **Supabase Auth (BackOffice-PROD)**, tableau de bord :
-   - Email Templates « Magic Link » **et** « Confirm signup » : afficher `{{ .Token }}`
-     (sinon le client reçoit un lien, pas un code). Longueur du code : 6.
-   - SMTP personnalisé : Brevo (expéditeur Odysway), sinon plafond de quelques emails/heure.
-   - URL Configuration → Redirect URLs : ajouter `https://odysway.com/mon-espace/connexion`,
+2. **Supabase Auth (BackOffice-PROD)**, tableau de bord — relu le 23/10/2026
+   (réglages non lisibles par l'API) :
+   - [x] Templates « Magic link or OTP » et « Confirm sign up » en français, code
+     `{{ .Token }}` seul (plus de lien). « Confirm email » est actif : un nouveau compte
+     reçoit « Confirm sign up », d'où les deux modèles. Longueur du code : 6, expiration 600 s.
+   - [x] SMTP personnalisé Brevo (`smtp-relay.brevo.com:587`, expéditeur contact@odysway.com
+     « Odysway »). Avant : service intégré, **2 emails/heure pour tout le projet**.
+     Rate Limits : 150 emails/h, 60 s entre deux emails au même compte. L'envoi réel
+     reste à confirmer par la recette (identifiant SMTP non vérifiable).
+   - [x] Mots de passe : longueur minimale 12, « Prevent use of leaked passwords » activé
+     (l'advisor ne le signale plus), « Secure password change » activé, « Require current
+     password » laissé **désactivé** (sinon un client connecté par code ne peut pas définir
+     son mot de passe). « Password requirements » : minuscule, majuscule, chiffre et symbole
+     (choix d'Odysway du 23/10) — règle affichée par la page Sécurité (`REGLE_FAMILLES`,
+     mêmes jeux de caractères que Supabase : ni lettre accentuée ni espace ne comptent),
+     refus `weak_password` / `characters` traduit. Changer ce réglage = changer la règle.
+   - [x] Captcha désactivé (l'espace n'envoie pas de jeton captcha : ne pas l'activer seul).
+   - URL Configuration → Redirect URLs : `https://odysway.com/mon-espace/connexion` et les
+     previews vérifiées le 22/10 et le 23/10 par `auth.flow_state` ; ajouter
+     `https://dev.odysway.com/mon-espace/connexion` (absente au 23/10/2026 : Google
+     y renvoyait sur Ulysse),
      `https://odysway-v2-*-odysway.vercel.app/mon-espace/connexion` (previews, nom
      d'hôte haché) et `http://localhost:3000/mon-espace/connexion`. **Indispensable
      pour Google** : le Site URL est celui d'Ulysse, et toute URL de retour refusée
      renvoie silencieusement le client sur Ulysse avec son code. L'URL de retour ne
      porte aucun paramètre (la destination attend en `sessionStorage`), car une
      entrée exacte refuse la même URL suivie d'un `?…`.
+     **Même liste dans `ORIGINES_RETOUR` (`app/utils/espaceConfig.js`)** : sur une
+     origine absente du code, le bouton Google n'est pas proposé (le code par email
+     reste). Ajouter une origine au code seulement APRÈS l'avoir ajoutée à Supabase.
+     Pour tester une entrée sans se connecter : `GET /auth/v1/authorize?provider=google&redirect_to=…&code_challenge=…&code_challenge_method=s256`,
+     puis lire `auth.flow_state.referrer` (id = `state`) : le Site URL d'Ulysse = refusée.
+   - Site URL : le passer à `https://odysway.com/mon-espace/connexion` (Ulysse envoie
+     toujours son propre `redirectTo`, il n'en dépend pas). Une URL oubliée mène
+     alors le client sur l'espace, avec un message d'échec, jamais sur Ulysse.
+   - Déconnexions : l'espace ferme sa seule session (`signOut({ scope: 'local' })`).
+     La portée par défaut, `global`, révoque toutes les sessions du compte : un
+     membre de l'équipe qui testait l'espace avec son compte Google perdait Ulysse,
+     et inversement (Ulysse appelle encore `signOut()` global à la déconnexion et
+     au refus d'un non-membre).
    - Google : déjà actif pour Ulysse. L'écran de consentement affiche le domaine
      `ufyskkwszklmrgcifanb.supabase.co` ; un domaine personnalisé Supabase
      (`auth.odysway.com`, option payante) le remplacerait par Odysway.
-3. **Vercel** : `NUXT_PUBLIC_ESPACE_SUPABASE_KEY` (clé publiable `sb_publishable_…`)
-   en Preview **et** Production (et dans le `.env` local) — sans elle le client
+3. **Vercel** — [x] clé ajoutée en Preview et Production le 23/10/2026 (preprod vérifiée :
+   « Mon espace » ouvre la connexion, retour Google accepté).
+   `NUXT_PUBLIC_ESPACE_SUPABASE_KEY` (clé publiable `sb_publishable_…`) en Preview **et** Production (et dans le `.env` local) — sans elle le client
    Supabase ne se crée pas : « Mon espace » mène à la page de connexion, qui affiche
    « Espace voyageur momentanément indisponible » (erreur `[espace]` dans la console
    du navigateur), et le build avertit `[espace] … configuration incomplète` si le
    lien est visible. Variable publique, donc nouveau build requis. (Avant le
    22/10/2026, `createClient` levait dans le middleware : le bouton paraissait mort.)
-   `NUXT_PUBLIC_ESPACE_SUPABASE_URL` (facultatif, défaut BackOffice-PROD), puis `NUXT_PUBLIC_ESPACE_LIEN_VISIBLE=true` le jour de l'ouverture (seul interrupteur).
+   `NUXT_PUBLIC_ESPACE_SUPABASE_URL` (facultatif, défaut BackOffice-PROD), puis
+   `NUXT_PUBLIC_ESPACE_LIEN_VISIBLE=true` en Production le jour de l'ouverture (seul interrupteur).
 4. **Recette de bout en bout sur la preview** (jamais faite : aucun compte de test n'a
    été créé en production) : code, Google, client à plusieurs dossiers, email inconnu,
    rattachement d'une 2e adresse, invitation puis connexion de l'invité, consentement
@@ -119,15 +150,56 @@ production avant d'ouvrir l'espace**.
 
 ### 4.1 Points d'attention du socle
 
-- Le titulaire est reconnu dans les voyageurs par **nom + prénom** du contact AC ;
-  s'ils diffèrent (nom d'usage, faute), il n'a pas de ligne « (vous) » et choisit sa
-  visibilité via la place sans compte. Accepter, ou ajouter un choix manuel.
-- L'historique de paiement ne montre que Stripe et Alma ; les règlements hors ligne
-  (chèque, virement saisi dans Ulysse) n'apparaissent que dans « Déjà réglé ».
-  Les lire depuis `ulysse.encaissements` compléterait la liste.
-- Cache « voyageurs relus » en stockage mémoire Nitro : par instance Vercel, donc
-  quelques lectures AC en plus, sans conséquence.
-- Pas de référence de dossier type « ODY-26-0473 » : on affiche le n° de deal.
+- Le titulaire est reconnu dans les voyageurs par **nom + prénom** du contact AC.
+  S'ils diffèrent (nom d'usage, faute), il choisit **« C'est moi »** sur sa place —
+  FAIT (branche `claude/espace-corriger-voyageurs`) :
+  - `POST dossiers/:dealId/titulaire` `{ slot }` (ou `{ slot: null }` : retour à la
+    reconnaissance par le nom, lien « Ce n'est pas vous ? ») ; titulaire seulement ;
+    refusé sur la place d'un autre compte ou invitée à une autre adresse.
+  - Gardé dans `deal_travelers.holder_manuel` (migration
+    `20261022185505_espace_titulaire_choisi`, appliquée en prod le 22/10/2026 ;
+    index unique partiel : une place choisie par deal). La synchro AC
+    (`synchroniserVoyageurs`) tient la place choisie pour celle du titulaire tant
+    qu'elle existe dans AC, sinon revient au nom.
+  - Corriger sa propre place pose ce choix d'office : changer son nom ne fait pas
+    perdre la ligne « (vous) ».
+- **Règlements hors ligne dans l'historique — FAIT** (branche `claude/confident-driscoll-28437d`).
+  `paiementsLecture.lireEncaissements` lit `ulysse.encaissements` (service_role,
+  montants en **euros** `numeric(10,2)`, pas en centimes) ; la règle pure
+  `espaceVoyageur.historiquePaiements` fusionne Stripe, Alma et le journal, testée.
+  Une ligne du journal n'est listée que si elle est déjà dans « Déjà réglé » :
+  saisie reportée dans AC (`ac_le` rempli), ou reprise **confirmée** avec un moyen
+  connu (date = `recu_le`, « — » si absente). Ni archivée, ni saisie en échec de
+  report, ni reprise « à confirmer » (écart Total payé − Stripe − Alma, moyen et
+  date inconnus : ce n'est pas un paiement vérifié). Pas de doublon possible : le
+  journal ne contient que l'argent passé hors de Stripe et d'Alma, et une reprise
+  est par définition ce qu'ils n'expliquent pas. Cohérence : `horsListe` = « Déjà
+  réglé » − Σ(reçu − remboursé) des lignes payées, la même égalité que l'ARG-04 du
+  Docteur ; s'il est positif, la fiche affiche « « Déjà réglé » comprend aussi X €
+  réglés hors ligne, pas encore détaillés ici » (cas des 75 reprises à confirmer
+  en production au 22/10/2026, 164 k€ ; aucune saisie encore). Négatif (webhook AC
+  en retard) ou source illisible : rien n'est annoncé. Le Docteur d'Ulysse n'est
+  pas touché (`lirePaiements` inchangé). Démo : Népal = carte + chèque vacances
+  (+ une saisie non reportée, cachée), Maroc = Alma + reprise à confirmer.
+- **Référence de dossier lisible — rien à afficher, format à valider avec Alex.**
+  Aucune référence de **dossier** n'existe dans les données : `travel_dates.bms_reference`
+  est le code catalogue du **voyage** (`AS-NEP-1`, partagé par toutes les dates et
+  tous les voyageurs, rempli sur 225 dates sur 1 267, parfois un libellé libre
+  « Ecosse ») ; Sanity `bmsReference` est le même code ; Ulysse n'a pas de
+  numéro de dossier (seule `ulysse.chapka_dossiers.reference`, propre à
+  l'assurance). On garde donc « Dossier n° {deal} ». Pistes à trancher : afficher
+  le code voyage à côté du n° (« AS-NEP-1 · 17037 », sans rien inventer), ou créer
+  une vraie séquence « ODY-26-0473 » (colonne + numérotation à décider).
+- **Cache « voyageurs relus » — constaté, aucune action.** `voyageursAJour`
+  (`espaceDossiers.js`) garde l'heure de la dernière relecture AC sous
+  `espace:voyageurs:{dealId}` dans `useStorage('cache')`, sans montage configuré
+  (`nuxt.config.ts`) : mémoire de l'instance Nitro en production. Chaque instance
+  Vercel froide relit donc une fois les dossiers du titulaire qui ouvre une fiche
+  (en série, ≤ 1 appel AC par dossier), et la marque posée par le webhook
+  `dealUpdate` ne sert qu'à son instance. Coût : quelques lectures AC, données
+  toujours justes (AC fait foi). Si un jour il fallait le partager, la colonne
+  `deal_travelers.synced_at` existe déjà — sauf pour un deal sans aucun voyageur,
+  qui n'a pas de ligne.
 
 ### 4.2 Connexion par mot de passe — FAIT (branche `claude/espace-mot-de-passe`)
 
@@ -211,8 +283,32 @@ liste toutes les places que le compte peut remplir sur ses voyages à venir.
   les autres depuis Admin › Droits). `GET /api/v1/ulysse/dates/:dateId/profils` déchiffre
   les numéros ; chaque profil lu et chaque copie ouverte sont journalisés des deux côtés.
   Numéros masqués par défaut, « Copier pour les billets » (TSV pour tableur).
-- Modifier nom / date de naissance d'un voyageur : réécrire le champ AC « Voyageur N »
-  au même format (Chapka le lit), puis resynchroniser.
+- ~~Modifier nom / date de naissance d'un voyageur~~ — FAIT (branche
+  `claude/espace-corriger-voyageurs`) : bouton « Corriger » par voyageur (titulaire
+  seulement), `POST dossiers/:dealId/voyageurs/:slot/identite`
+  `{ avant, apres: { prenom, nom, dateNaissance } }`. Règles pures dans
+  `server/utils/espaceCorrection.js`, parcours dans `espaceCorrections.js`.
+  - Champ AC réécrit au format du tunnel `Prénom_Nom_JJ/MM/AAAA_ISO`, ce qui suit la
+    date recopié tel quel (ISO) ; puis note AC « Correction depuis l'Espace Voyageur
+    par <email> : Voyageur N « avant » → « après » », `deal_travelers` resynchronisé,
+    alerte Slack.
+  - Garde-fous validés par Alex (22/10/2026) :
+    - **verrou** si « Billets achetés » (AC 43, relu dans AC au moment d'écrire) ou à
+      **moins de 30 jours** du départ (`DELAI_CORRECTION_JOURS`), voyage commencé
+      compris : la modale affiche « contactez-nous » et un lien vers `/contact` ;
+    - **409** si AC ne porte plus ce que la page affichait (la place est relue) ;
+    - prénom ≤ 50, nom ≤ 80 caractères, lettres / espaces / tirets / apostrophes,
+      **jamais `_`** (séparateur que Chapka découpe) ; date réelle, passée, ≤ 120 ans ;
+    - **date de naissance d'un mineur** au départ (avant ou après) : refusée, le tarif
+      enfant peut en dépendre — l'équipe la corrige. Son nom reste corrigeable.
+  - Tout reste modifiable, y compris remplacer la personne : Slack le signale
+    (« probablement une autre personne ») quand prénom ET nom changent, et rappelle
+    de prévenir Chapka si une assurance est souscrite sur un deal déjà payé
+    (pipeline 2) — Chapka ne lit les voyageurs qu'au premier paiement.
+  - Slack : `SLACK_URL_ESPACE`, sinon `SLACK_URL_PAIEMENTS`. **À créer sur Vercel**
+    si l'équipe veut un canal dédié.
+  - Démo : Camille est inscrite sous « Rousseau-Martin » (pas de « (vous) », bouton
+    « C'est moi ») ; le Maroc, passé, montre le verrou.
 
 ### 4.4 Documents — FAIT (branche `claude/espace-documents`, Ulysse `claude/documents-voyage`)
 
@@ -228,18 +324,81 @@ liste toutes les places que le compte peut remplir sur ses voyages à venir.
   datés. Téléchargement par lien de 60 s, nom de fichier tiré du titre.
 - Liens permanents gardés : programme sur odysway.com, CGV, carnet en ligne (`travel_book`).
 
+**Annonce aux clients — FAIT (branche `claude/espace-notification-documents`, Ulysse `claude/documents-voyage`)**
+- **Publier n'envoie rien** (décision d'Alex). Sur la fiche départ d'Ulysse, les documents
+  publiés, disponibles et pas encore annoncés portent la mention « à annoncer ». Le bouton
+  « 📧 Prévenir les clients… » ouvre un aperçu : documents concernés, destinataires et ce
+  que chacun recevra, mode d'envoi. Après confirmation, **un seul email récapitulatif
+  par client** (`nouveauxDocuments`), lien vers `/mon-espace/documents`, sans jeton.
+- Destinataires : **titulaires des dossiers actifs** du départ (ou du seul dossier visé)
+  et, sauf document réservé au titulaire, les **voyageurs invités** ; une adresse une fois.
+- `GET /api/v1/ulysse/dates/:dateId/annonce` (aperçu, n'écrit rien) ;
+  `POST …/annonce` `{ documentIds }` : n'envoie que les documents vus dans l'aperçu
+  (un document publié entre-temps attend le clic suivant). Journal par couple
+  (document, adresse) dans `trip_document_notifications` : rejouer l'appel n'envoie rien
+  de plus, un échec Brevo est reproposé. `notifie_le` posé quand plus aucune adresse du
+  document n'est en échec. Logique pure : `espaceNotification.regrouperAnnonce`.
+- « Disponible le » futur : le document n'est proposé qu'à partir de cette date. Plus de
+  tâche planifiée ni d'envoi automatique.
+- **Garde-fou** : `ESPACE_NOTIFICATIONS`, jamais déduit de l'environnement (dev partage
+  la base de prod, donc les vrais clients) :
+  - absente → l'aperçu s'affiche, l'envoi répond 409, rien n'est écrit ;
+  - `redirection:<email>` → tout part vers cette adresse, sujet préfixé
+    `[Recette → client@…]` ; journalisé `redirige`, ce qui **ne compte pas** en
+    production (le document reste à annoncer, `notifie_le` n'est pas posé) ;
+  - `actif` → les clients sont prévenus. **À ne poser qu'en production.**
+- Migration `20261023111833_espace_annonce_sans_notifier_clients.sql` : supprime
+  `trip_documents.notifier_clients` (plus utilisée). **Appliquée en prod le 23/10/2026.**
+
 **Reste à faire**
-- Prévenir le client par email à la publication (Brevo) — aujourd'hui il le voit en
-  se connectant.
 - Contrat d'assurance Chapka et factures clients : pas de génération automatique ;
   déposés à la main. Date d'acceptation des CGV : non stockée.
+- Écarter un document de l'annonce pour de bon (correction d'un document déjà connu) :
+  aujourd'hui il reste « à annoncer » tant qu'on ne l'envoie pas.
 
 ### 4.5 Activation et relances
 
-- Lien « Mon espace » dans les emails transactionnels (confirmation, relances).
-- Relances de solde J-90 / J-75 / J-65 pointant vers `/mon-espace/voyages/:dealId#paiement`.
-- Campagne Brevo d'ouverture : voyageurs à départ futur d'abord (~250), puis les
-  autres. Le lien ne porte ni jeton ni adresse (un email transféré n'ouvre rien).
+**Échéance du solde : J-30, Pérou J-45** (décision du 22/10/2026, remplace
+l'hypothèse J-60 du §1). C'est la règle que les relances AC écrivent aux clients
+depuis 2024 et que l'annulation applique ; l'espace affichait « en retard » des
+clients encore dans les temps. `ECHEANCE_SOLDE_JOURS` = 30 et
+`ECHEANCE_SOLDE_JOURS_PEROU` = 45 dans `server/utils/espaceVoyageur.js` ; le Pérou
+est reconnu par l'iso du deal (`PE` / `PER`), à défaut par le pays.
+
+**Les relances de solde existent déjà, dans AC : on les garde.** Pas de cron, pas de
+table d'idempotence, pas de job pg_cron côté odysway-v2 : les SMS, appels et la tâche
+« Annuler voyage » d'AC sont enchaînés aux mêmes emails, un second circuit aurait
+doublé les envois.
+
+| Automatisation AC | Emails clients (campagne) | Lien actuel |
+|---|---|---|
+| 3 « Solde en retard » | J-40 sans assurance (14), J-40 assurance prise (26), J-31 « plus qu'un jour » (16) ; puis SMS J-35, appel J-32, annulation | `%DEAL_LIEN_DE_PAIEMENT%` |
+| 75 « Solde Pérou J-45 » | J-55 assurance prise (75), J-55 sans assurance (77), J-46 (79) | `%DEAL_LIEN_DE_PAIEMENT%` |
+| 5 « Confirmation Réservations » | « Réservation Confirmée Vdef » (18) | aucun |
+| 21 « Pose d'Option » | Pose d'option (98), fin d'option (100) | — |
+
+Inventaire du 22/10/2026 (90 derniers jours) : aucun email de réservation ni de
+relance ne part du code. Côté Brevo, seul le modèle 250 (formulaire de contact,
+prospects) est encore envoyé ; les modèles « Relance Solde J-40 / J-31 »,
+« Réservation confirmée », « Solde payé » sont des restes d'avant AC. Côté code :
+`espaceEmails.js` (code de rattachement ; invitation, qui pointe déjà vers
+`/mon-espace/connexion`) et, avec la PR #308, l'annonce d'un nouveau document.
+
+**À faire dans AC, le jour de l'ouverture de l'espace (§3), pas avant** :
+- relances 14, 26, 16, 75, 77, 79 : le bouton « Régler mon solde » vise
+  `https://odysway.com/mon-espace` au lieu de `%DEAL_LIEN_DE_PAIEMENT%`, avec une
+  ligne sur la connexion par code (texte validé par Alex dans la PR) ;
+- confirmation 18 : bloc « Votre Espace Voyageur » + bouton vers `https://odysway.com/mon-espace`.
+
+Le lien ne porte ni jeton ni adresse : un email transféré n'ouvre rien. Le tableau de
+bord de l'espace affiche l'alerte de solde, qui mène à `/mon-espace/voyages/:dealId#paiement`
+(la connexion garde la destination, ancre comprise). Pour un lien direct vers le
+dossier depuis AC, il faudrait un champ de deal « Lien espace voyageur » rempli par
+le code (`https://odysway.com/mon-espace/voyages/<dealId>#paiement`) : à créer dans
+AC puis à ajouter à `customFieldsMapDeal`, si le clic de plus gêne.
+
+**Reste** : campagne d'ouverture (voyageurs à départ futur d'abord, ~250, puis les
+autres), même lien sans jeton.
 
 ### 4.6 Compte — FAIT (branche `claude/espace-compte`)
 

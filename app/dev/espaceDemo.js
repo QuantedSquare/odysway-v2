@@ -8,9 +8,16 @@
 // Changement d'email : 123456 aux deux adresses. Suppression du compte : efface
 // la session, le mot de passe et le profil de Camille (place 1). Une adresse
 // en @odysway.com joue un membre de l'équipe (actions refusées).
+//
+// Camille figure dans AC sous son nom d'usage (« Rousseau-Martin ») : l'espace
+// ne la reconnaît pas parmi ses voyageurs, pour montrer « C'est moi ». « Corriger »
+// passe par les vraies règles (espaceCorrection.js) ; le voyage au Maroc, passé,
+// montre le verrou « contactez-nous ».
 
+import espaceCorrection from '../../server/utils/espaceCorrection.js'
 import espaceDocument from '../../server/utils/espaceDocument.js'
 import espaceProfil from '../../server/utils/espaceProfil.js'
+import espaceVoyageur from '../../server/utils/espaceVoyageur.js'
 import { connexionRecente } from '../utils/espaceMotDePasse.js'
 import { MOT_SUPPRESSION, suppressionConfirmee } from '../utils/espaceReglesCompte.js'
 
@@ -144,7 +151,7 @@ const nepal = () => ({
   groupe: true,
   conseiller: 'Léa',
   option: null,
-  paiement: { total: 2890, paye: 870, reste: 2020, echeance: '2027-01-13', delaiJours: 60, joursAvantEcheance: joursAvant('2027-01-13'), statut: 'a_regler' },
+  paiement: { total: 2890, paye: 1170, reste: 1720, echeance: '2027-02-12', delaiJours: 30, joursAvantEcheance: joursAvant('2027-02-12'), statut: 'a_regler' },
 })
 
 const maroc = () => ({
@@ -162,14 +169,26 @@ const maroc = () => ({
   groupe: true,
   conseiller: 'Léa',
   option: null,
-  paiement: { total: 1980, paye: 1980, reste: 0, echeance: '2025-03-13', delaiJours: 60, joursAvantEcheance: joursAvant('2025-03-13'), statut: 'solde' },
+  paiement: { total: 1980, paye: 1980, reste: 0, echeance: '2025-04-12', delaiJours: 30, joursAvantEcheance: joursAvant('2025-04-12'), statut: 'solde' },
 })
 
 const voyageurs = () => lire('voyageurs', [
-  { slot: 1, prenom: 'Camille', nom: 'Rousseau', titulaire: true, moi: true, visibleGroupe: false, peutChangerVisibilite: true, invitation: null, email: null, peutInviter: false },
-  { slot: 2, prenom: 'Julien', nom: 'Rousseau', titulaire: false, moi: false, visibleGroupe: true, peutChangerVisibilite: false, invitation: 'rejoint', email: 'julien.rousseau@email.fr', peutInviter: false },
-  { slot: 3, prenom: 'Inès', nom: 'Rousseau', titulaire: false, moi: false, visibleGroupe: false, peutChangerVisibilite: true, invitation: null, email: null, peutInviter: true },
+  { slot: 1, prenom: 'Camille', nom: 'Rousseau-Martin', dateNaissance: '1979-06-12', titulaire: false, titulaireChoisi: false, peutSeDesigner: true, moi: false, visibleGroupe: false, peutChangerVisibilite: true, invitation: null, email: null, peutInviter: true },
+  { slot: 2, prenom: 'Julien', nom: 'Rousseau', dateNaissance: '1977-02-03', titulaire: false, titulaireChoisi: false, peutSeDesigner: false, moi: false, visibleGroupe: true, peutChangerVisibilite: false, invitation: 'rejoint', email: 'julien.rousseau@email.fr', peutInviter: false },
+  { slot: 3, prenom: 'Inès', nom: 'Rousseau', dateNaissance: '2015-04-03', titulaire: false, titulaireChoisi: false, peutSeDesigner: true, moi: false, visibleGroupe: false, peutChangerVisibilite: true, invitation: null, email: null, peutInviter: true },
 ])
+
+// « C'est moi » sur `slot`, ou null : le contact AC (Camille Rousseau) ne
+// correspond à aucune place par le nom.
+const designer = slot => ecrire('voyageurs', voyageurs().map((v) => {
+  const moi = v.slot === slot
+  return { ...v, moi, titulaire: moi, titulaireChoisi: moi, peutInviter: !moi && v.invitation !== 'rejoint' }
+}))
+
+const correction = (dossier) => {
+  const verrou = espaceCorrection.verrouCorrection({ billetsAchetes: false, depart: dossier.depart, aujourdhui: auj() })
+  return { possible: !verrou, verrou, message: verrou ? espaceCorrection.MESSAGES_VERROU[verrou] : null }
+}
 
 // Profils au format de la table traveler_profiles, pour réutiliser les vraies
 // règles (espaceProfil.js). Julien (place 2) a son propre compte : profil
@@ -196,7 +215,30 @@ const documentsDemo = () => {
   return DOCS.map(d => espaceDocument.vueClient(d, { aujourdhui: auj, vu: vus.includes(d.id) })).sort(espaceDocument.trier)
 }
 
-const erreurDemo = (statusCode, statusMessage) => Object.assign(new Error(statusMessage), { statusCode, data: { statusMessage } })
+// Paiements aux formats lus (paiementsDeal.js, ulysse.encaissements), passés par
+// la vraie règle. Népal : carte + chèque vacances saisi dans Ulysse, plus une
+// saisie pas encore reportée dans AC (non listée). Maroc : Alma + une reprise
+// à confirmer, que la liste annonce sans la détailler.
+const PAIEMENTS = {
+  17037: {
+    stripe: { disponible: true, paiements: [{ le: '2026-09-04T10:00:00Z', montant: 870, rembourse: 0, moyen: 'carte', statut: 'paye' }] },
+    alma: { disponible: true, paiements: [] },
+    journal: {
+      disponible: true,
+      lignes: [
+        { montant: 300, moyen: 'cheque_vacances', origine: 'saisie', statut: 'confirme', recu_le: '2026-10-02', ac_le: '2026-10-02T14:10:00Z', archived: false },
+        { montant: 150, moyen: 'cheque', origine: 'saisie', statut: 'confirme', recu_le: '2026-10-20', ac_le: null, archived: false },
+      ],
+    },
+  },
+  15188: {
+    stripe: { disponible: true, paiements: [] },
+    alma: { disponible: true, paiements: [{ le: '2025-01-18T09:30:00Z', montant: 1480, rembourse: 0, moyen: 'alma 3x', statut: 'paye' }] },
+    journal: { disponible: true, lignes: [{ montant: 500, moyen: 'inconnu', origine: 'reprise', statut: 'a_confirmer', recu_le: null, ac_le: null, archived: false }] },
+  },
+}
+
+const erreurDemo = (statusCode, statusMessage, data) => Object.assign(new Error(statusMessage), { statusCode, data: { statusMessage, data } })
 
 export const reponseDemo = async (chemin, options = {}, session) => {
   await new Promise(r => setTimeout(r, 250))
@@ -231,14 +273,39 @@ export const reponseDemo = async (chemin, options = {}, session) => {
     return { slot: +invitation[1], invitation: corps.email ? 'envoyee' : null, email: corps.email }
   }
 
+  const titulaire = /^dossiers\/\d+\/titulaire$/.exec(chemin)
+  if (titulaire) {
+    designer(corps.slot)
+    return { slot: corps.slot }
+  }
+
+  const identite = /^dossiers\/(\d+)\/voyageurs\/(\d+)\/identite$/.exec(chemin)
+  if (identite) {
+    const base = +identite[1] === 15188 ? maroc() : nepal()
+    const c = correction(base)
+    if (!c.possible) throw erreurDemo(409, c.message, { code: 'verrouille', verrou: c.verrou })
+    const { identite: nouvelle, erreurs } = espaceCorrection.validerIdentite(corps.apres, { aujourdhui: auj() })
+    if (!nouvelle) throw erreurDemo(400, 'Formulaire invalide.', { erreurs })
+    const v = voyageurs().find(x => x.slot === +identite[2])
+    const actuel = { prenom: v.prenom, nom: v.nom, dateNaissance: v.dateNaissance }
+    if (!espaceCorrection.memeIdentite(actuel, corps.avant)) throw erreurDemo(409, 'Ce voyageur a été modifié entre-temps : rechargez la page pour voir la version à jour.', { code: 'modifie' })
+    if (espaceCorrection.memeIdentite(actuel, nouvelle)) return { resultat: 'inchange', voyageur: { slot: v.slot, ...actuel } }
+    if (espaceCorrection.ageEnJeu({ avant: actuel, apres: nouvelle, depart: base.depart, aujourdhui: auj() })) {
+      throw erreurDemo(409, 'La date de naissance d\'un voyageur mineur peut changer le tarif : contactez-nous pour la corriger.', { code: 'age' })
+    }
+    ecrire('voyageurs', voyageurs().map(x => (x.slot === v.slot ? { ...x, ...nouvelle } : x)))
+    return { resultat: 'corrige', voyageur: { slot: v.slot, ...nouvelle }, note: true }
+  }
+
   const dossier = /^dossiers\/(\d+)$/.exec(chemin)
   if (dossier) {
     const base = +dossier[1] === 15188 ? maroc() : nepal()
     return {
       ...base,
       lienPaiement: base.paiement.reste > 0 ? '/checkout?type=balance&booked_id=demo&step=1' : null,
+      correction: correction(base),
       carnet: null,
-      paiements: { complet: true, paiements: [{ le: '2026-09-04T10:00:00Z', montant: 870, rembourse: 0, moyen: 'carte', statut: 'paye', via: 'Stripe' }] },
+      paiements: espaceVoyageur.historiquePaiements(PAIEMENTS[base.id], base.paiement.paye),
       voyageurs: avecProfils(voyageurs()),
       documents: +dossier[1] === 15188 ? [] : documentsDemo(),
       compagnons: { visibles: ['Paul D.', 'Hélène M.'], autres: 4 },
