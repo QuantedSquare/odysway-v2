@@ -80,7 +80,9 @@ cms/
 3. **Post-payment webhook cascade**: Stripe checkout.completed -> update Supabase booked_dates -> update AC deal value -> notify Chapka insurance -> send Slack alert
 4. **Booking management**: Internal dashboard at /booking-management (Google OAuth, @odysway.com only)
 5. **Content publishing**: Sanity update -> webhook -> Vercel ISR revalidation + Algolia index sync
-6. **Departure management**: AC pipeline 4 (Gestions Departs), auto-creates departure deals, links travelers
+6. **Portage**: a Sanity voyage « sur-mesure » only + `portage: true` is served on `/portage/<slug>` (link only, bookable dates). The funnel (`kickstart`, `POST /ac/deals`) creates its deals in pipeline 7 (`server/utils/portage.js` reads the flag); payments keep them there, and so does an option (stage 27 « A posé une option » is pipeline 1: `updateDeal` drops it for a pipeline-7 deal, `pipelines.etapeOption`). `enrich` never sends the funnel's `group: '1'`. Requests from the `/portage` landing form: `partnership_requests`, followed in Ulysse (page Portage). Slack alerts (landing requests, Espace porteur pages, pipeline-7 sign-ups) go to #portage-odysway (`SLACK_URL_PORTAGE`, `slack.urlPortage()`, #devis if unset).
+7. **Departure management**: AC pipeline 4 (Gestions Departs), auto-creates departure deals, links travelers
+8. **« +1 qui fait baisser la marge »**: when the margin grid makes one more traveller LOWER the group's total margin (Pérou: 4 pax 1 648 €, 5 pax 1 300 €), `travel_dates.plus_un_regle` decides (set from Ulysse's date fiche): `libre` (default), `par_deux` (the funnel and the payment/option routes refuse with 409 `PLUS_UN_PAR_DEUX` and give the minimum seats that keep the margin), `supplement` (the booking pays the lost margin, or `plus_un_supplement` €, stored on `booked_dates.supplement_plus_un` in cents and added by `recalculatTotalValues`; lifted — removed from the balance — once paid seats reach `supplement_plus_un_seuil`, checked on every seat recount). Pure rules `shared/plusUn.js`, I/O `server/utils/plusUn.js`, public decision `GET /api/v1/booking/date/:dateId/plus-un?places=N` (never returns margins). Counted on PAID seats only.
 
 ## Ulysse endpoints (`/api/v1/ulysse/`)
 
@@ -99,6 +101,13 @@ Ulysse (the back-office replacing /booking-management) calls these with `x-ulyss
 - `GET dates/:dateId/documents`, `POST dates/:dateId/documents` (creates an unpublished `trip_documents` row + signed upload URL; scope = whole departure, or `dealId` booked on it), `PUT documents/:documentId` (title, visibility, `disponibleLe`, `publie` — publishing checks the file was received, 409 otherwise), `DELETE documents/:documentId` (soft delete + file removed), `GET documents/:documentId/lien` (60 s URL for staff review).
 - `GET dates/:dateId/annonce` — preview of the clients' announcement: published, available, not-yet-announced documents, each address with the documents it would get, send mode (`ESPACE_NOTIFICATIONS`). Writes nothing.
 - `POST dates/:dateId/annonce` `{ documentIds }` — sends only those documents (seen in the preview), ONE recap email per address, journal per (document, email) in `trip_document_notifications`, idempotent; 409 when sending is off. Publishing a document sends nothing.
+- `POST porteurs/:porteurId/invitation` `{ nom, email, envoyer? }` — Espace porteur magic link (`porteurLien.js`, 30 days), Brevo email unless `envoyer: false`; returns `{ lien, envoye }`. `POST porteurs/:porteurId/revocation`, `GET porteurs/:porteurId/espace` (invitation + pages).
+
+## Espace porteur (`/espace-porteur`)
+
+A porteur (`ulysse.porteurs`) invited from Ulysse writes their portage page without Studio access. Magic link `?t=<porteurId>.<exp>.<hmac>` exchanged for an httpOnly cookie (`server/utils/espacePorteur.js`). Draft in `portage_pages`, autosaved; images go to Sanity assets; the preview (`/espace-porteur/apercu/:id`, iframe) renders `PortagePageContent`, the same component as `/portage/<slug>`. Submission writes `drafts.voyage-portage-<pageId>` (`shared/portagePage.js` maps only the porteur's fields; slug, BMS reference, destinations, prices stay Odysway's) + Slack alert. Odysway completes and publishes in the Studio; status becomes `publie` when the published doc exists with no draft.
+
+Dates (`/espace-porteur/dates/:pageId`, `server/utils/datesPorteur.js`, rules in `shared/portageDates.js`): the porteur proposes dates (`portage_propositions_dates`) and sees each departure's fill rate (counts only, never who signed up). Odysway accepts in Ulysse › Portage › Dates proposées, which creates the `travel_dates` row through the pont (never `is_custom_travel`: `/portage/<slug>` only lists dates with `is_custom_travel = false`), then calls `POST /api/v1/ulysse/portage/propositions/:id/decision` (Brevo email to the porteur).
 
 ## Pipeline logic — the most important concept
 
@@ -110,6 +119,7 @@ Ulysse (the back-office replacing /booking-management) calls these with `x-ulyss
 | `2` | Voyageurs | Converted client pipeline. A deal moves here when the client makes their **first payment**. This is the authoritative signal for a conversion. |
 | `3` | Corbeille | Trash / archived. Exclude from all reports. |
 | `4` | Gestions Départs | Operational departure management — one deal per departure (« dossier de départ »). Mirrored since 09/2026 (Docteur d'Ulysse). **Never aggregate with pipelines 1/2: each traveller also has their own deal there.** |
+| `7` | Partenaires | Travellers of **portage** voyages (an external guide — yoga teacher, photographer… — sells their own stay, Odysway carries it). Deal born in 87 « Inscription commencée (non payé) », 88 « Paiement CB non achevé », then 84 Acompte réglé / 85 Solde réglé, 86 Solde en retard. Stays in 7 after payment (`server/utils/pipelines.js`). **Revenue tracked apart: not a pipeline-2 conversion.** |
 
 ## Supabase Tables
 
@@ -149,8 +159,16 @@ Booking records — one row per booking linked to an AC deal and a travel date.
 | `transaction_id` | text | Stripe or Alma transaction id. |
 | `is_option` | boolean | Reservation option (not yet paid). |
 | `expiracy_date` | date | Option expiry date. |
+| `option_origine` | text | Where the option was placed (`POST /booking/booked_date/option`): `debut_funnel` (« Coordonnées » step), `fin_funnel` (« Paiement » step), `back_office`. `null` before 19/10/2026. Kept after payment or expiry. |
 | `deleted`, `is_test` | boolean | **Always filter these out.** |
 | `created_at` | timestamptz | Booking creation time. |
+
+### `deal_historique`
+History of deal movements since 19/10/2026, written by the trigger `deal_historique_trg` on `activecampaign_deals` (every mirror writer is covered, no app code). One row per mirror write that changes `pipeline_id`, `stage_id`, `status`, `current_step`, `owner_id`, `total_paid` or `deleted`; an identical rewrite writes nothing. The trigger never blocks the mirror (errors become a Postgres WARNING).
+- `deal_id`, `contact`, `survenu_le` (mirror time), `ac_mdate`, `evenement` (`creation` = first write in the mirror, `mouvement`), `changements` text[].
+- State after the change: `pipeline_id`, `pipeline_title`, `stage_id`, `stage`, `status`, `current_step`, `owner_id`, `seller`, `total_paid`, `deleted`. `avant` jsonb: previous values of the changed fields.
+- Limit: webhook bursts are merged (`ac_deal_sync_queue`), two funnel steps a few seconds apart may leave one row. Nothing before 19/10/2026.
+- Replicated to the dashboard project (`supabase/dashboard/08_deal_historique.sql`).
 
 ---
 
@@ -279,13 +297,19 @@ Tracks Alma payment IDs to prevent duplicate processing.
 - `deal_id` bigint — AC deal paid by this Alma payment (set by the Alma webhook since 09/2026; older rows linked by `POST /api/v1/ulysse/alma/rattacher`). The AC note of an Alma payment does not carry the Alma id: this column is the only link.
 - `rattachement` text — `introuvable` (404 at Alma live: sandbox test payments stored in the same base) or `sans_deal` (no deal in `custom_data` nor `booked_dates`). Such rows never block Ulysse's Alma reconciliation.
 
+### `portage_porteurs` / `portage_pages`
+Espace porteur (see above). `portage_porteurs`: `porteur_id` (= `ulysse.porteurs.id`), `nom`, `email` sent by Ulysse with the invitation, `invite_le`, `invite_par`, `revoque_le` (access cut). `portage_pages`: `porteur_id`, `statut` (`brouillon` | `soumis` | `publie`), `payload` jsonb (form draft), `revision` (optimistic lock, 409), `sanity_id` (published id, no `drafts.`), `slug`, `soumis_le`, `publie_le`. RLS on, no policy: server only.
+
+### `portage_propositions_dates`
+Dates proposed by a porteur from the Espace porteur. `page_id` (portage_pages), `porteur_id`, `depart`, `retour`, `participants_min`, `participants_max`, `prix_souhaite` (euro cents), `note`, `statut` (`proposee` | `acceptee` | `refusee` | `retiree`), `reponse` (Odysway's message), `travel_date_id` (date created on acceptance), `traite_par`, `traite_le`. RLS on, no policy: server only (Ulysse reads it with its service key).
+
 ### `partnership_requests`
-Demandes reçues par le formulaire de `/partenariat` (`POST /api/v1/partenariat/demande`). Une ligne par envoi, écrite AVANT les appels AC : le lead est gardé même si AC tombe.
+Demandes reçues par le formulaire de `/portage` (`POST /api/v1/partenariat/demande`, ex-`/partenariat`, redirigée en 301). Une ligne par envoi, écrite AVANT les appels AC : le lead est gardé même si AC tombe.
 - `id` uuid PK, `created_at` timestamptz
 - `email` text, `ac_contact` bigint — contact AC (tag `partenaire-inbound`, note avec le projet), `null` si AC a échoué
 - `concept`, `destination`, `communaute`, `participants`, `besoin` text — champs du formulaire ; `besoin` qualifie le lead (10 % / 15 %)
 - `source_url`, `utm` text
-- Le suivi (statut, responsable, note, archivage) vit dans Ulysse, `ulysse.demandes_partenariat` (onglet « Demandes entrantes » de la page Partenaires). odysway-v2 n'y écrit pas.
+- Le suivi (statut, responsable, note, archivage) vit dans Ulysse, `ulysse.demandes_partenariat` (onglet « Demandes entrantes » de la page Portage) ; une demande signée y devient une fiche `ulysse.porteurs`. odysway-v2 n'y écrit pas.
 
 ### `deal_attribution`
 Lead attribution, frozen when the deal is created from the site (`POST /ac/deals`, `kickstart`). One row per deal, never rewritten. Join on `deal_attribution.deal_id = activecampaign_deals.id`.
@@ -293,10 +317,17 @@ Lead attribution, frozen when the deal is created from the site (`POST /ac/deals
 - `first_*` / `last_*`: `channel` (`Google Ads`, `Meta Ads`, `Autre payant`, `Email`, `Réseaux sociaux`, `Autre campagne`, `IA`, `SEO`, `Site référent`, `Direct`), `source`, `medium`, `campaign`, `content`, `term`, `landing`, `referrer`, `at`. **`null` channel = unknown (no cookie), not Direct.** Use `first_channel` for acquisition, `last_channel` for the converting touch.
 - `fbclid` alone means a Facebook/Instagram link, not an ad: Meta Ads needs `?from-meta` or a paid `utm_medium`.
 - `gclid`, `gbraid`, `wbraid`, `fbclid`, `fbc`, `fbp`, `ga_client_id`: identifiers for server-side conversions (Stape).
-- `formulaire`: `Tunnel`, `Devis`, `Demande d'infos`, `Inscription alerte`. `variante`: A/B landing.
-- Deals created elsewhere (AC directly, Cal.com, phone) have no row.
+- `formulaire`: `Tunnel`, `Devis`, `Demande d'infos`, `Inscription alerte`, `RDV`. `variante`: A/B landing.
+- `RDV`: a Cal.com booking made on the site. Cal.com creates the deal in AC itself; the row is computed at booking time and written when the deal arrives (`rdv_attribution_attente`, below).
+- Deals created elsewhere (AC directly, phone, a Cal.com link outside the site) have no row.
 - `client_ip`, `client_user_agent`: visitor's IP and browser at lead time, kept for every lead, re-sent with the server-side `purchase` (which leaves from the payment webhook, without a visitor). Personal data: never replicate them to the dashboard project.
 - `consent_ads`: no longer written since 10/2026 (null on new rows). There is no cookie banner: every visitor is treated as consenting, a decision taken on 14/10/2026 knowing the CNIL risk. Server-side conversions (`generate_lead` at deal creation, `purchase` at first Stripe/Alma payment, `server/utils/conversions.js` → Stape `STAPE_SERVER_URL`) are sent for every deal, including deals created outside the site (no row: no ad identifiers). Setup: `docs/tracking-acquisition.md`.
+
+### `rdv_attribution_attente`
+Cal.com bookings waiting for their AC deal (`server/utils/attributionRdv.js`, rules in `rattachementRdv.js`). Written by `POST /api/v1/tracking/rdv`, called by `useCalEmbed` on `bookingSuccessful`.
+- `email` (lowercase), `booking_uid` unique, `ligne` jsonb — the `deal_attribution` row without `deal_id`, `capture_le`.
+- `deal_id`, `rattache_le`, `resultat` (`attribue` | `deja_attribue`): set when matched to the contact's deal in « RDV Calendly Pris » created between 2 h before and 24 h after the booking — at capture if the deal is already mirrored, else by the dealUpdate webhook.
+- Unmatched rows are deleted after 30 days. Personal data: never replicate to the dashboard project.
 
 ### `stripe_processed_events`
 Idempotency guard for Stripe webhook events.

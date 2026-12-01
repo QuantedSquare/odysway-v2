@@ -70,6 +70,7 @@ describe('backoffice-auth — routes publiques du site et du tunnel', () => {
     passe('GET', '/api/v1/booking/last-minute-voyages')
     passe('GET', '/api/v1/booking/trek-nepal/dates')
     passe('GET', '/api/v1/booking/date/7c9e6679-7425-40de-944b-e07fc1f90ae7')
+    passe('GET', '/api/v1/booking/date/7c9e6679-7425-40de-944b-e07fc1f90ae7/plus-un')
   })
 
   it('laisse passer le tunnel de commande', () => {
@@ -116,6 +117,7 @@ describe('backoffice-auth — tout le reste est fermé (NODE_ENV=production)', (
     refuse('PUT', '/api/v1/booking/trek-nepal/date/abc')
     refuse('DELETE', '/api/v1/booking/trek-nepal/date/abc')
     refuse('POST', '/api/v1/booking/booked_date/extend-option')
+    refuse('POST', '/api/v1/booking/date/7c9e6679-7425-40de-944b-e07fc1f90ae7/plus-un')
     refuse('GET', '/api/v1/booking/margins/pilotage')
   })
 

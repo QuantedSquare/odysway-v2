@@ -110,6 +110,7 @@ export default defineNuxtConfig({
       // Dynamic content pages with slugs
       '/voyages/**': { isr: 60 * 60 * 24 }, // 1 day — inclut les landings /voyages/<slug>/lp
       '/sur-mesure/**': { isr: 60 * 60 * 24 }, // 1 day — unlisted sur-mesure sales pages
+      '/portage/**': { isr: 60 * 60 * 24 }, // 1 day — unlisted portage pages
       '/destinations/**': { isr: 60 * 60 * 24 },
       '/thematiques/**': { isr: 60 * 60 * 24 }, // 1 day
       '/experiences/**': { isr: 60 * 60 * 24 }, // 1 day
@@ -117,7 +118,7 @@ export default defineNuxtConfig({
 
       // Singleton pages (static content)
       '/entreprise': { isr: 60 * 60 * 24 * 5 }, // 5 days - less frequently updated
-      '/partenariat': { isr: 60 * 60 * 24 * 5 },
+      '/portage': { isr: 60 * 60 * 24 * 5 },
       '/sur-mesure': { isr: 60 * 60 * 24 * 5 },
       '/vision-voyage-odysway': { isr: 60 * 60 * 24 * 5 },
       '/contact': { isr: 60 * 60 * 24 * 5 },
@@ -144,11 +145,17 @@ export default defineNuxtConfig({
     // navigateur), jamais en cache, jamais indexé.
     '/mon-espace': { ssr: false, robots: false, headers: { 'cache-control': 'no-store, private' } },
     '/mon-espace/**': { ssr: false, robots: false, headers: { 'cache-control': 'no-store, private' } },
+    // Espace porteur : rendu dans le navigateur seul, jamais en cache, jamais
+    // indexé. Le lien magique porte le jeton en query : la page le retire de
+    // l'adresse dès l'échange contre le cookie, et aucun Referer ne le transmet.
+    '/espace-porteur': { ssr: false, robots: false, headers: { 'cache-control': 'no-store, private', 'referrer-policy': 'no-referrer' } },
+    '/espace-porteur/**': { ssr: false, robots: false, headers: { 'cache-control': 'no-store, private', 'referrer-policy': 'no-referrer' } },
 
     // Redirect legacy or non-existent index to listing page
     '/search': { redirect: { to: '/voyages', statusCode: 301 } },
     '/calendly': { redirect: { to: '/rdv-projet-voyage', statusCode: 301 } },
     '/concept': { redirect: { to: '/vision-voyage-odysway', statusCode: 301 } },
+    '/partenariat': { redirect: { to: '/portage', statusCode: 301 } },
 
     // Legacy blog redirects
     '/blog/le-top-10-des-pays-a-visiter-en-2020': { redirect: { to: '/blog/le-top-10-des-pays-a-visiter', statusCode: 301 } },

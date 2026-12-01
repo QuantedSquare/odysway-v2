@@ -439,7 +439,17 @@ const createDeal = async (data) => {
   return response.deal.id
 }
 
-const updateDeal = async (dealId, data) => {
+const updateDeal = async (dealId, donnees) => {
+  let data = donnees
+  // « A posé une option » (27) est une étape des Prospects : posée sur un deal
+  // en portage, elle le sortirait de la pipeline 7. Il garde alors son étape.
+  if (String(data.stage) === pipelines.ETAPE.prospectOption) {
+    const actuel = await getDealById(dealId).catch(() => null)
+    if (!pipelines.etapeOption(actuel?.deal?.group)) {
+      data = { ...data }
+      delete data.stage
+    }
+  }
   console.log('==========DATA IN UPDATE DEAL===========', data)
   // #TODO Checker si sendinblue encore nécessaire
   //  sendinBlue.updateContact(data.email, this.handleCustomFields(data.deal.fields))
@@ -492,6 +502,10 @@ const getDealNotes = async (dealId) => {
 // transmet pas (transformDealForAPI ne garde que contact, groupe, étape…).
 const updateDealStatus = (dealId, status) => apiRequest(`/deals/${dealId}`, 'put', { deal: { status } })
 
+// Propriétaire du deal (le commercial) : `updateDeal` le transmettrait, mais
+// relancerait aussi la formule et réécrirait le contact pour rien.
+const updateDealOwner = (dealId, owner) => apiRequest(`/deals/${dealId}`, 'put', { deal: { owner: String(owner) } })
+
 const retrieveOwner = async (dealId) => {
   try {
     const res = await apiRequest(`/deals/${dealId}/owner`)
@@ -515,8 +529,10 @@ const sendSlackNotification = (id, data) => {
     const displayedUser = data.firstname || data.lastname ? `${data.firstname} ${data.lastname}` : data.email
     const displayedTravelers = nbTravelers ? `- pax ${nbTravelers} -` : ''
 
+    // Inscription à un voyage en portage (pipeline 7) : canal portage.
+    const enPortage = String(dealData.group) === pipelines.PIPELINE.portage
     axios({
-      url: process.env.SLACK_URL_DEVIS,
+      url: enPortage ? slack.urlPortage() : process.env.SLACK_URL_DEVIS,
       method: 'post',
       data:
       {
@@ -585,6 +601,14 @@ const recalculatTotalValues = async (dealId) => {
   // et rendait tout le total NaN → AC refusait le PUT (422) et le webhook 500.
   const insurancePrice = (customFields.insurance && customFields.insurance !== 'Aucune Assurance') ? (+customFields.insuranceCommissionPrice || 0) : 0
   const alreadyPaid = customFields.alreadyPaid || 0
+  // Supplément « +1 » de la réservation (server/utils/plusUn.js), pour le
+  // groupe et non par voyageur. Illisible : on ne réécrit rien, sans quoi la
+  // valeur perdrait un supplément encore dû.
+  const supplementPlusUn = await plusUn.supplementDuDeal(dealId)
+  if (supplementPlusUn === null) {
+    console.error('[recalculatTotalValues] supplément « +1 » illisible, deal non mis à jour', { dealId })
+    return
+  }
 
   const value = (basePrice * nbTravelers)
     + indivRoomPrice * nbTravelers
@@ -595,6 +619,7 @@ const recalculatTotalValues = async (dealId) => {
     - (promoChildren * nbChildren)
     - (promoEarlybird * nbTravelers)
     - (promoLastMinute * nbTravelers)
+    + supplementPlusUn
   console.log('list values', basePrice, nbTravelers, indivRoomPrice, flightPrice, extensionPrice, insurancePrice, promoValue, promoChildren, promoEarlybird, promoLastMinute)
   console.log('======== totalValue:', value, '========')
 
@@ -632,6 +657,7 @@ const recalculatTotalValues = async (dealId) => {
     promoChildren,
     promoEarlybird,
     promoLastMinute,
+    supplementPlusUn,
     shouldUpdate,
   })
 
@@ -768,6 +794,7 @@ export default {
   createMinimalDeal,
   updateDeal,
   updateDealStatus,
+  updateDealOwner,
   addNote,
   getDealNotes,
   recalculatTotalValues,

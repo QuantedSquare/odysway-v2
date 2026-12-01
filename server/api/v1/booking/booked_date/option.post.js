@@ -1,4 +1,13 @@
 import { defineEventHandler, readBody, createError } from 'h3'
+import plusUnRegles from '#shared/plusUn.js'
+
+// Où l'option a été posée. Le funnel la propose à deux endroits : l'étape
+// « Coordonnées » (avant les voyageurs) et l'étape « Paiement » (tout rempli).
+// Mesuré pour décider s'il faut garder l'option en fin de tunnel (19/10/2026).
+const ORIGINES_FUNNEL = {
+  debut_funnel: 'Option posée en début de tunnel (étape Coordonnées, avant les voyageurs).',
+  fin_funnel: 'Option posée en fin de tunnel (étape Paiement, voyageurs et assurance remplis).',
+}
 
 export default defineEventHandler(async (event) => {
   const body = await readBody(event)
@@ -45,6 +54,17 @@ export default defineEventHandler(async (event) => {
     })
   }
   else {
+    // « Par deux » : une option qui ferait baisser la marge du groupe est refusée
+    // comme le paiement le serait (server/utils/plusUn.js). Le back-office passe
+    // outre : l'équipe sait ce qu'elle bloque.
+    if (!(getUlysseServiceUser(event) ?? getBookingUserOrNull(event))) {
+      const decisionPlusUn = await plusUn.decisionPour({ travelDateId: bookedDate.travel_date_id, ajout: Number(body.booked_places), bookedId: body.id })
+      if (decisionPlusUn.action === 'refus') {
+        const message = plusUnRegles.messageTunnel(decisionPlusUn)
+        throw createError({ statusCode: 409, statusMessage: message, data: { code: 'PLUS_UN_PAR_DEUX', minimum: decisionPlusUn.minimum, userMessage: message } })
+      }
+    }
+
     // Convert badges from string to array if needed
 
     // put an option 7 days after now
@@ -62,9 +82,21 @@ export default defineEventHandler(async (event) => {
 
     if (error) throw createError({ statusCode: 500, statusMessage: error.message })
 
+    const crmUser = getUlysseServiceUser(event) ?? getBookingUserOrNull(event)
+    const origine = crmUser ? 'back_office' : (Object.hasOwn(ORIGINES_FUNNEL, body.origine) ? body.origine : null)
+    // Écriture à part : une colonne absente (migration pas encore jouée) ou un
+    // échec ne doit pas faire échouer une option déjà posée.
+    if (origine) {
+      const { error: origineError } = await supabase.from('booked_dates').update({ option_origine: origine }).eq('id', body.id)
+      if (origineError) console.error(`[option] origine non enregistrée pour ${body.id}:`, origineError.message)
+    }
+    if (ORIGINES_FUNNEL[origine] && bookedDate.deal_id) {
+      await activecampaign.addNote(bookedDate.deal_id, { note: { note: ORIGINES_FUNNEL[origine] } })
+        .catch(err => console.error(`[option] note AC non ajoutée au deal ${bookedDate.deal_id}:`, err?.message))
+    }
+
     // Route publique : une option posée depuis le back-office (Ulysse, par son
     // jeton) est journalisée sur la date, avec son auteur.
-    const crmUser = getUlysseServiceUser(event) ?? getBookingUserOrNull(event)
     if (crmUser) {
       await logDateActivity(bookedDate.travel_date_id, crmUser, 'option_placed', {
         booked_id: body.id, booked_places: body.booked_places, expiracy_date: data?.expiracy_date ?? null,

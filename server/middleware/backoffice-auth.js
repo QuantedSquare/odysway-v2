@@ -28,6 +28,8 @@ const PUBLIC_ROUTES = [
   [['GET'], /^\/api\/v1\/booking\/last-minute-voyages$/],
   [['GET'], /^\/api\/v1\/booking\/[^/]+\/dates$/],
   [['GET'], /^\/api\/v1\/booking\/date\/[^/]+$/],
+  // Dernières places (« +1 ») : ne renvoie que la décision du tunnel, jamais la marge
+  [['GET'], /^\/api\/v1\/booking\/date\/[^/]+\/plus-un$/],
 
   // Tunnel de commande : le client s'identifie par son booked_id (uuid)
   [['GET'], /^\/api\/v1\/booking\/booking-exists$/],
