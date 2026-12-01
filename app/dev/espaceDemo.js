@@ -74,7 +74,8 @@ export const creerAuthDemo = () => {
       ecrire('emailCode', email)
       return { error: null }
     }),
-    verifyOtp: ({ email, token, type }) => Promise.resolve().then(() => {
+    // Latence d'un vrai appel Supabase : laisse voir l'état « Vérification du code… ».
+    verifyOtp: ({ email, token, type }) => new Promise(r => setTimeout(r, 1200)).then(() => {
       if (token !== CODE) return { data: {}, error: erreur('otp_expired', 'Token has expired or is invalid') }
       if (type === 'email_change') {
         // « Secure email change » : un code par adresse, le compte change au second.

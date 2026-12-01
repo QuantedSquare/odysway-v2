@@ -57,12 +57,10 @@ const normaliser = email => String(email || '').trim().toLowerCase()
 const CLE_SUITE_GOOGLE = 'odysway-espace-suite'
 
 export const useEspace = () => {
-  const session = useState('espace-session', () => null)
-  const pret = useState('espace-pret', () => false)
-  const moi = useState('espace-moi', () => null)
-  // Le client Supabase n'a pas pu démarrer (configuration absente…) : la page
+  // État partagé avec le menu du header (useEspaceCompte.js). `indisponible` :
+  // le client Supabase n'a pas pu démarrer (configuration absente…), la page
   // de connexion l'annonce au lieu de laisser des boutons sans effet.
-  const indisponible = useState('espace-indisponible', () => false)
+  const { session, pret, moi, indisponible } = etatEspace()
   const router = useRouter()
 
   /** Ne lève jamais : en cas d'échec, `indisponible` passe à vrai. */
@@ -218,6 +216,7 @@ export const useEspace = () => {
     }
     session.value = null
     moi.value = null
+    memoriserAffichage(null)
     return resultat
   }
 
@@ -235,11 +234,14 @@ export const useEspace = () => {
   // `local` : ferme la session de CET onglet seulement. La portée par défaut
   // (`global`) révoque toutes les sessions du compte — Ulysse compris pour un
   // membre de l'équipe, et les autres appareils du client.
-  const deconnexion = async () => {
+  // `rediriger: false` : déconnexion depuis le header d'une page publique, le
+  // visiteur reste où il est.
+  const deconnexion = async ({ rediriger = true } = {}) => {
     await (await authEspace()).signOut({ scope: 'local' })
     session.value = null
     moi.value = null
-    await navigateTo('/mon-espace/connexion')
+    memoriserAffichage(null)
+    if (rediriger) await navigateTo('/mon-espace/connexion')
   }
 
   // Retour à la connexion, puis à la page en cours une fois reconnecté.
@@ -294,6 +296,7 @@ export const useEspace = () => {
   const chargerMoi = async ({ forcer = false } = {}) => {
     if (moi.value && !forcer) return moi.value
     moi.value = await api('moi')
+    memoriserAffichage(session.value?.user?.id, moi.value?.compte)
     return moi.value
   }
 
