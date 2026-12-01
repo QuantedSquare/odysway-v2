@@ -64,7 +64,7 @@
           :prepend-icon="mdiLogout"
           rounded="lg"
           title="Se déconnecter"
-          @click="deconnexion"
+          @click="deconnexion()"
         />
       </v-list>
     </v-card>
@@ -89,7 +89,7 @@
 </template>
 
 <script setup>
-import { mdiAccountMultiplePlusOutline, mdiAccountOutline, mdiFileDocumentMultipleOutline, mdiHomeOutline, mdiLogout, mdiMapOutline, mdiShieldLockOutline } from '@mdi/js'
+import { mdiLogout } from '@mdi/js'
 
 const route = useRoute()
 const { moi, deconnexion } = useEspace()
@@ -101,21 +101,13 @@ const initiales = computed(() => {
   return i || (c?.email?.[0] || '?').toUpperCase()
 })
 
-const aRegler = computed(() => (moi.value?.dossiers || [])
-  .filter(d => d.etat === 'a_venir' && ['a_regler', 'en_retard'].includes(d.paiement?.statut)).length)
+const aRegler = computed(() => dossiersARegler(moi.value))
 
 const conseiller = computed(() => (moi.value?.dossiers || []).find(d => d.etat !== 'passe' && d.conseiller)?.conseiller || null)
 
-const liens = computed(() => [
-  { to: '/mon-espace', label: 'Tableau de bord', icon: mdiHomeOutline, exact: true },
-  { to: '/mon-espace/voyages', label: 'Mes voyages', icon: mdiMapOutline, badge: aRegler.value || null },
-  { to: '/mon-espace/profil', label: 'Mon profil', icon: mdiAccountOutline },
-  { to: '/mon-espace/documents', label: 'Mes documents', icon: mdiFileDocumentMultipleOutline },
-  { to: '/mon-espace/rattacher', label: 'Retrouver un dossier', icon: mdiAccountMultiplePlusOutline },
-  { to: '/mon-espace/securite', label: 'Connexion et sécurité', icon: mdiShieldLockOutline },
-])
+const liens = computed(() => LIENS_ESPACE.map(l => (l.to === '/mon-espace/voyages' ? { ...l, badge: aRegler.value || null } : l)))
 
-const estActif = item => (item.exact ? route.path === item.to : route.path.startsWith(item.to))
+const estActif = item => lienEspaceActif(item, route.path)
 </script>
 
 <style scoped>

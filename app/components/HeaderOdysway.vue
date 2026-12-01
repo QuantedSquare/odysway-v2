@@ -22,19 +22,15 @@
         class="header-logo"
       >
     </NuxtLink>
-    <v-btn
+    <div
       v-if="lienEspace"
-      to="/mon-espace"
-      icon
-      variant="text"
-      height="40"
-      width="40"
       class="ml-auto espace-mobile-btn"
-      :class="isTransparent ? 'filter' : ''"
-      aria-label="Mon espace voyageur"
     >
-      <v-icon>{{ mdiAccountCircleOutline }}</v-icon>
-    </v-btn>
+      <EspaceMenuCompte
+        compact
+        :transparent="isTransparent"
+      />
+    </div>
     <v-btn
       class="d-inline d-md-none mobile-menu-btn custom-border"
       :class="isTransparent ? 'filter' : ''"
@@ -159,18 +155,11 @@
           >
             {{ header.button5.text }}
           </v-btn>
-          <v-btn
+          <EspaceMenuCompte
             v-if="lienEspace"
-            to="/mon-espace"
-            height="45"
-            rounded="pill"
-            variant="text"
-            :color="isTransparent ? 'white' : 'primary'"
-            :prepend-icon="mdiAccountCircleOutline"
-            class="text-caption text-md-body-1 font-weight-medium d-none d-md-flex"
-          >
-            Mon espace
-          </v-btn>
+            :transparent="isTransparent"
+            class="d-none d-md-flex"
+          />
         </div>
         <v-btn
           class="d-inline d-md-none custom-border"
@@ -194,7 +183,7 @@
 </template>
 
 <script setup>
-import { mdiAccountCircleOutline, mdiMenu } from '@mdi/js'
+import { mdiMenu } from '@mdi/js'
 import { useWindowScroll } from '@vueuse/core'
 import { useImage } from '#imports'
 
