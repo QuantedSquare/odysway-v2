@@ -1,5 +1,5 @@
 // Règles du profil voyageur de l'Espace Voyageur (pièce d'identité, régime,
-// contact d'urgence).
+// contact d'urgence, questions propres au voyage).
 //
 // PUR (tests/unit/espaceProfil.test.mjs).
 
@@ -41,23 +41,167 @@ const ajouterMois = (iso, mois) => {
   return d.toISOString().slice(0, 10)
 }
 
+// ── Questions propres au voyage (Sanity `voyage.questionsVoyageurs`) ────────
+
+const TYPES_QUESTION = ['choix', 'texte', 'nombre']
+const CLE_QUESTION = /^[a-z][a-z0-9_]{1,39}$/
+const REPONSE_TEXTE_MAX = 500
+const QUESTIONS_MAX = 20
+
+const texteNettoye = (v, max) => String(v ?? '').trim().slice(0, max)
+const nombreOuNull = v => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/**
+ * Questions lues dans Sanity, nettoyées : une question sans clé valide, sans
+ * libellé, d'un type inconnu, en doublon, ou « choix » avec moins de deux
+ * options est écartée (le Studio les refuse déjà, mais un brouillon publié
+ * avant la validation reste possible).
+ * @returns {Array<{ cle, libelle, aide, type, options, unite, min, max, obligatoire }>}
+ */
+const normaliserQuestions = (brut) => {
+  const vues = new Set()
+  const questions = []
+  for (const q of Array.isArray(brut) ? brut : []) {
+    const cle = String(q?.cle ?? '').trim()
+    const libelle = texteNettoye(q?.libelle, 160)
+    const type = q?.type
+    if (!CLE_QUESTION.test(cle) || !libelle || !TYPES_QUESTION.includes(type) || vues.has(cle)) continue
+    const options = type === 'choix'
+      ? [...new Set((Array.isArray(q.options) ? q.options : []).map(o => texteNettoye(o, 120)).filter(Boolean))]
+      : []
+    if (type === 'choix' && options.length < 2) continue
+    vues.add(cle)
+    questions.push({
+      cle,
+      libelle,
+      aide: texteNettoye(q.aide, 300) || null,
+      type,
+      options,
+      unite: type === 'nombre' ? (texteNettoye(q.unite, 20) || null) : null,
+      min: type === 'nombre' ? nombreOuNull(q.min) : null,
+      max: type === 'nombre' ? nombreOuNull(q.max) : null,
+      obligatoire: q.obligatoire === true,
+    })
+    if (questions.length === QUESTIONS_MAX) break
+  }
+  return questions
+}
+
+/** "42,5" → 42.5 ; null si ce n'est pas un nombre. */
+const lireNombre = (v) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  const s = String(v ?? '').trim().replace(',', '.')
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return null
+  return Number(s)
+}
+
+/**
+ * Une réponse à une question : { valeur } si elle est valable (null = vide),
+ * { erreur } sinon. `valeur` est la forme rangée en base.
+ */
+const lireReponse = (question, brut) => {
+  if (brut === null || brut === undefined || (typeof brut === 'string' && !brut.trim())) return { valeur: null }
+  if (question.type === 'choix') {
+    const v = String(brut).trim()
+    return question.options.includes(v) ? { valeur: v } : { erreur: 'Choisissez une des réponses proposées.' }
+  }
+  if (question.type === 'nombre') {
+    const n = lireNombre(brut)
+    if (n === null) return { erreur: 'Indiquez un nombre.' }
+    if (question.min !== null && n < question.min) return { erreur: `Au moins ${question.min}.` }
+    if (question.max !== null && n > question.max) return { erreur: `Au plus ${question.max}.` }
+    return { valeur: Math.round(n * 100) / 100 }
+  }
+  const t = String(brut).trim()
+  if (t.length > REPONSE_TEXTE_MAX) return { erreur: `${REPONSE_TEXTE_MAX} caractères au plus.` }
+  return { valeur: t }
+}
+
+/**
+ * Fusionne les réponses envoyées avec celles déjà rangées.
+ * - Seules les questions ACTUELLES du voyage sont lues dans `envoyees` ; une
+ *   clé inconnue est ignorée.
+ * - Une réponse vide efface la réponse rangée.
+ * - Les réponses à des questions retirées du voyage sont gardées telles
+ *   quelles (une question dépubliée puis remise retrouve ses réponses).
+ * @returns {{ reponses: object, erreurs: Record<string, string> }}
+ */
+const fusionnerReponses = (questions, envoyees, existantes = {}) => {
+  const reponses = { ...(existantes && typeof existantes === 'object' ? existantes : {}) }
+  const erreurs = {}
+  const source = envoyees && typeof envoyees === 'object' ? envoyees : {}
+  for (const q of questions) {
+    if (!Object.hasOwn(source, q.cle)) continue
+    const r = lireReponse(q, source[q.cle])
+    if (r.erreur) erreurs[q.cle] = r.erreur
+    else if (r.valeur === null) delete reponses[q.cle]
+    else reponses[q.cle] = r.valeur
+  }
+  return { reponses, erreurs }
+}
+
+/** La réponse rangée vaut-elle encore pour la question telle qu'elle est aujourd'hui ? */
+const reponseValable = (question, valeur) => {
+  if (valeur === null || valeur === undefined || valeur === '') return false
+  const r = lireReponse(question, valeur)
+  return !r.erreur && r.valeur !== null
+}
+
+/** Clés des questions attendues sans réponse valable (choix renommé depuis = sans réponse). */
+const questionsManquantes = (questions, reponses) =>
+  (questions || []).filter(q => q.obligatoire && !reponseValable(q, reponses?.[q.cle])).map(q => q.cle)
+
 /**
  * Ce qui manque au profil, et si la pièce expire trop tôt.
+ *
+ * `pourcentage` (jauge) : la pièce, le régime et le contact d'urgence comptent
+ * chacun pour un bloc ; les questions attendues du voyage forment un 4e bloc,
+ * rempli au prorata des réponses. 100 si et seulement si `complet`. La pièce
+ * qui expire trop tôt reste comptée (signalée à part par `expireTropTot`).
  * @param {object|null} p ligne traveler_profiles (ou null)
- * @param {{ retour?: string|null }} [voyage]
+ * @param {{ retour?: string|null, questions?: Array }} [voyage] questions normalisées
  */
-const completude = (p, { retour = null } = {}) => {
+const completude = (p, { retour = null, questions = [] } = {}) => {
   const piece = !!(p?.piece_type && p?.piece_numero_chiffre && p?.piece_expiration)
   const regime = !!(p?.regimes?.length)
   const urgence = !!(p?.urgence_nom && p?.urgence_telephone)
+  const attendues = (questions || []).filter(q => q.obligatoire)
+  const sansReponse = questionsManquantes(attendues, p?.reponses)
   const manques = []
   if (!piece) manques.push('piece')
   if (!regime) manques.push('regime')
   if (!urgence) manques.push('urgence')
+  if (sansReponse.length) manques.push('questions')
+
+  const blocs = [piece, regime, urgence].map(Number)
+  if (attendues.length) blocs.push((attendues.length - sansReponse.length) / attendues.length)
+  const somme = blocs.reduce((a, b) => a + b, 0)
+  // Arrondi vers le bas : 99,9 % ne s'affiche pas « 100 % » tant qu'il manque quelque chose.
+  const pourcentage = manques.length ? Math.min(99, Math.floor((somme / blocs.length) * 100)) : 100
+
   const limite = retour ? ajouterMois(String(retour).slice(0, 10), VALIDITE_MOIS_APRES_RETOUR) : null
   const expireTropTot = !!(piece && limite && String(p.piece_expiration).slice(0, 10) < limite)
-  return { piece, regime, urgence, complet: manques.length === 0, manques, expireTropTot, validiteRequise: limite }
+  return {
+    piece,
+    regime,
+    urgence,
+    questions: !sansReponse.length,
+    questionsManquantes: sansReponse,
+    complet: manques.length === 0,
+    manques,
+    pourcentage,
+    expireTropTot,
+    validiteRequise: limite,
+  }
 }
+
+/** Le résumé de complétude que les listes (dossier, « Mon profil ») transmettent. */
+const resumeCompletude = c => ({
+  complet: c.complet,
+  manques: c.manques,
+  pourcentage: c.pourcentage,
+  expireTropTot: c.expireTropTot,
+})
 
 /**
  * Qui peut lire et modifier le profil d'une place : la personne elle-même si
@@ -82,7 +226,9 @@ const vueProfil = (p, voyage) => ({
   urgenceNom: p?.urgence_nom || '',
   urgenceLien: p?.urgence_lien || '',
   urgenceTelephone: p?.urgence_telephone || '',
+  telephone: p?.telephone || '',
   notes: p?.notes || '',
+  reponses: p?.reponses && typeof p.reponses === 'object' ? p.reponses : {},
   misAJourLe: p?.updated_at || null,
   completude: completude(p, voyage),
 })
@@ -90,11 +236,30 @@ const vueProfil = (p, voyage) => ({
 const libelleRegime = v => REGIMES.find(r => r.valeur === v)?.libelle || v
 
 /**
- * Ce que l'ÉQUIPE reçoit (Ulysse) : le numéro de pièce en clair — il sert à
- * émettre les billets —, les libellés des régimes, la complétude. `numero` est
- * déchiffré par l'appelant ; `null` si absent ou illisible.
+ * Réponses lisibles par l'équipe, dans l'ordre des questions du voyage : une
+ * ligne par question (valeur null si sans réponse). `horsChoix` : la réponse
+ * rangée ne figure plus parmi les choix (renommés depuis) — montrée telle quelle.
  */
-const vueEquipe = (p, { numero = null, numeroIllisible = false, retour = null } = {}) => ({
+const reponsesLisibles = (questions, reponses) => (questions || []).map((q) => {
+  const valeur = reponses?.[q.cle] ?? null
+  return {
+    cle: q.cle,
+    libelle: q.libelle,
+    type: q.type,
+    unite: q.unite,
+    obligatoire: q.obligatoire,
+    valeur,
+    horsChoix: valeur !== null && !reponseValable(q, valeur),
+  }
+})
+
+/**
+ * Ce que l'ÉQUIPE reçoit (Ulysse) : le numéro de pièce en clair — il sert à
+ * émettre les billets —, les libellés des régimes et des questions du voyage,
+ * la complétude. `numero` est déchiffré par l'appelant ; `null` si absent ou
+ * illisible.
+ */
+const vueEquipe = (p, { numero = null, numeroIllisible = false, retour = null, questions = [] } = {}) => ({
   pieceType: p?.piece_type || null,
   pieceNumero: numero,
   pieceNumeroFin: p?.piece_numero_fin || null,
@@ -107,9 +272,11 @@ const vueEquipe = (p, { numero = null, numeroIllisible = false, retour = null } 
   urgence: p?.urgence_nom || p?.urgence_telephone
     ? { nom: p.urgence_nom || null, lien: p.urgence_lien || null, telephone: p.urgence_telephone || null }
     : null,
+  telephone: p?.telephone || null,
   notes: p?.notes || null,
+  reponses: reponsesLisibles(questions, p?.reponses),
   misAJourLe: p?.updated_at || null,
-  completude: completude(p, { retour }),
+  completude: completude(p, { retour, questions }),
 })
 
 // Signatures des fichiers acceptés : le type annoncé par le navigateur ne
@@ -142,7 +309,14 @@ export default {
   normaliserNumero,
   numeroValide,
   normaliserRegimes,
+  TYPES_QUESTION,
+  normaliserQuestions,
+  lireReponse,
+  fusionnerReponses,
+  questionsManquantes,
   completude,
+  resumeCompletude,
+  reponsesLisibles,
   peutModifier,
   vueProfil,
   vueEquipe,

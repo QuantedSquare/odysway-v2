@@ -66,6 +66,7 @@ export const voyageType = defineType({
     { name: 'faq', title: 'FAQ' },
     { name: 'rdv_ab_test', title: 'Test A/B rendez-vous' },
     { name: 'seo', title: 'SEO' },
+    { name: 'espaceVoyageur', title: 'Espace Voyageur' },
   ],
   fields: [
     orderRankField({type: 'voyage'}),
@@ -622,6 +623,126 @@ export const voyageType = defineType({
           ],
         },
       ] as any,
+    }),
+    // Questions posées à chaque voyageur dans son profil de l'Espace Voyageur
+    // (/mon-espace), en plus de la pièce, du régime et du contact d'urgence.
+    // Règles côté site : server/utils/espaceProfil.js (normaliserQuestions,
+    // validerReponses). Les réponses sont rangées sous la CLÉ : la changer
+    // perd les réponses déjà données.
+    defineField({
+      name: 'questionsVoyageurs',
+      type: 'array',
+      group: 'espaceVoyageur',
+      title: 'Questions aux voyageurs',
+      description:
+        'Questions propres à ce voyage, posées à chaque voyageur dans son profil (Espace Voyageur). '
+        + 'Ex. : pointure, taille de veste, poids pour le portage. Les réponses remontent dans Ulysse.',
+      validation: Rule => Rule.max(20).custom((questions) => {
+        const cles = (questions as any[] || []).map(q => q?.cle).filter(Boolean)
+        const doublon = cles.find((c, i) => cles.indexOf(c) !== i)
+        return doublon ? `La clé « ${doublon} » est utilisée deux fois.` : true
+      }),
+      of: [
+        {
+          type: 'object',
+          name: 'questionVoyageur',
+          title: 'Question',
+          fields: [
+            {
+              name: 'libelle',
+              title: 'Question',
+              type: 'string',
+              description: 'Telle que le voyageur la lit. Ex. : « Votre pointure ».',
+              validation: (Rule: any) => Rule.required().max(160),
+            },
+            {
+              name: 'cle',
+              title: 'Clé',
+              type: 'string',
+              description:
+                'Identifiant stable de la question (minuscules, chiffres, « _ »). Ex. : pointure. '
+                + 'Ne la changez plus une fois des réponses reçues : elles y sont rangées.',
+              validation: (Rule: any) => Rule.required().regex(/^[a-z][a-z0-9_]{1,39}$/, { name: 'clé' }),
+            },
+            {
+              name: 'aide',
+              title: 'Aide',
+              type: 'string',
+              description: 'Précision affichée sous la question (facultatif).',
+              validation: (Rule: any) => Rule.max(300),
+            },
+            {
+              name: 'type',
+              title: 'Type de réponse',
+              type: 'string',
+              initialValue: 'choix',
+              options: {
+                list: [
+                  { title: 'Choix dans une liste', value: 'choix' },
+                  { title: 'Texte libre', value: 'texte' },
+                  { title: 'Nombre', value: 'nombre' },
+                ],
+                layout: 'radio',
+                direction: 'horizontal',
+              },
+              validation: (Rule: any) => Rule.required(),
+            },
+            {
+              name: 'options',
+              title: 'Choix proposés',
+              type: 'array',
+              of: [{ type: 'string' }],
+              description: 'Au moins deux. Renommer un choix efface les réponses qui le citaient.',
+              hidden: ({ parent }: any) => parent?.type !== 'choix',
+              validation: (Rule: any) => Rule.custom((options: string[] | undefined, context: any) => {
+                if (context.parent?.type !== 'choix') return true
+                const propres = (options || []).map(o => String(o || '').trim()).filter(Boolean)
+                if (propres.length < 2) return 'Indiquez au moins deux choix.'
+                if (new Set(propres).size !== propres.length) return 'Deux choix sont identiques.'
+                return true
+              }),
+            },
+            {
+              name: 'unite',
+              title: 'Unité',
+              type: 'string',
+              description: 'Affichée après le nombre. Ex. : kg, cm, pointure EU.',
+              hidden: ({ parent }: any) => parent?.type !== 'nombre',
+              validation: (Rule: any) => Rule.max(20),
+            },
+            {
+              name: 'min',
+              title: 'Minimum',
+              type: 'number',
+              hidden: ({ parent }: any) => parent?.type !== 'nombre',
+            },
+            {
+              name: 'max',
+              title: 'Maximum',
+              type: 'number',
+              hidden: ({ parent }: any) => parent?.type !== 'nombre',
+              validation: (Rule: any) => Rule.custom((max: number | undefined, context: any) => {
+                const min = context.parent?.min
+                return typeof max === 'number' && typeof min === 'number' && max < min ? 'Le maximum est inférieur au minimum.' : true
+              }),
+            },
+            {
+              name: 'obligatoire',
+              title: 'Réponse attendue',
+              type: 'boolean',
+              description: 'Compte dans la complétude du profil (« à compléter » tant qu\'elle manque).',
+              initialValue: false,
+            },
+          ],
+          preview: {
+            select: { title: 'libelle', type: 'type', cle: 'cle', obligatoire: 'obligatoire' },
+            prepare: ({ title, type, cle, obligatoire }: any) => ({
+              title: title || '(question sans libellé)',
+              subtitle: [{ choix: 'Choix', texte: 'Texte', nombre: 'Nombre' }[type as string] || type, cle, obligatoire ? 'attendue' : null].filter(Boolean).join(' · '),
+            }),
+          },
+        },
+      ],
     }),
     defineField({
       name: 'seo',

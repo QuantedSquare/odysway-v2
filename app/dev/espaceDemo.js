@@ -195,13 +195,24 @@ const correction = (dossier) => {
 // règles (espaceProfil.js). Julien (place 2) a son propre compte : profil
 // complet, que Camille ne peut pas ouvrir.
 const RETOUR = '2027-03-25'
+// Questions du Népal, telles que le Studio les publierait (voyage.questionsVoyageurs),
+// passées par la vraie normalisation.
+const QUESTIONS = espaceProfil.normaliserQuestions([
+  { cle: 'pointure', libelle: 'Votre pointure', aide: 'Pour prévoir les crampons à votre taille.', type: 'nombre', unite: 'EU', min: 30, max: 50, obligatoire: true },
+  { cle: 'crampons', libelle: 'Souhaitez-vous qu\'on vous prête des crampons ?', type: 'choix', options: ['Oui, prêtez-m\'en', 'Non, j\'ai les miens'], obligatoire: true },
+  { cle: 'veste', libelle: 'Taille de veste en duvet', aide: 'Fournie pour les nuits en altitude.', type: 'choix', options: ['XS', 'S', 'M', 'L', 'XL'], obligatoire: true },
+  { cle: 'poids', libelle: 'Poids approximatif', aide: 'Pour répartir les charges entre les porteurs. Il ne sera communiqué qu\'au guide.', type: 'nombre', unite: 'kg', min: 20, max: 250, obligatoire: true },
+  { cle: 'puja', libelle: 'Cérémonie puja au monastère de Tengboche', type: 'choix', options: ['J\'y participe', 'Je préfère rester au lodge'], obligatoire: true },
+  { cle: 'remarque', libelle: 'Autre chose à signaler pour le trek ?', type: 'texte', obligatoire: false },
+])
+const VOYAGE = { retour: RETOUR, questions: QUESTIONS }
 const profils = () => lire('profils', {
-  2: { piece_type: 'passeport', piece_numero_chiffre: 'demo', piece_numero_fin: '7731', piece_expiration: '2031-05-02', regimes: ['tout'], urgence_nom: 'Camille Rousseau', urgence_telephone: '+33 6 24 55 18 03' },
+  2: { piece_type: 'passeport', piece_numero_chiffre: 'demo', piece_numero_fin: '7731', piece_expiration: '2031-05-02', regimes: ['tout'], urgence_nom: 'Camille Rousseau', urgence_telephone: '+33 6 24 55 18 03', reponses: { pointure: 44, crampons: 'Non, j\'ai les miens', veste: 'L', poids: 82, puja: 'J\'y participe' } },
 })
 const modifiable = slot => slot !== 2
 const avecProfils = liste => liste.map((v) => {
-  const c = espaceProfil.completude(profils()[v.slot] || null, { retour: RETOUR })
-  return { ...v, peutModifierProfil: modifiable(v.slot), profil: { complet: c.complet, manques: c.manques, expireTropTot: c.expireTropTot } }
+  const c = espaceProfil.completude(profils()[v.slot] || null, VOYAGE)
+  return { ...v, peutModifierProfil: modifiable(v.slot), profil: espaceProfil.resumeCompletude(c) }
 })
 // Documents au format de la table trip_documents, passés par les vraies règles.
 const DOCS = [
@@ -316,8 +327,8 @@ export const reponseDemo = async (chemin, options = {}, session) => {
   if (chemin === 'profils') {
     return {
       profils: voyageurs().filter(v => modifiable(v.slot)).map((v) => {
-        const c = espaceProfil.completude(profils()[v.slot] || null, { retour: RETOUR })
-        return { dossier: { id: 17037, slug: 'trek-pays-sherpas-nepal', titre: 'Trek au pays des Sherpas', depart: '2027-03-14' }, slot: v.slot, prenom: v.prenom, nom: v.nom, moi: v.moi, completude: c }
+        const c = espaceProfil.completude(profils()[v.slot] || null, VOYAGE)
+        return { dossier: { id: 17037, slug: 'trek-pays-sherpas-nepal', titre: 'Trek au pays des Sherpas', depart: '2027-03-14' }, slot: v.slot, prenom: v.prenom, nom: v.nom, moi: v.moi, completude: espaceProfil.resumeCompletude(c) }
       }),
     }
   }
@@ -330,7 +341,7 @@ export const reponseDemo = async (chemin, options = {}, session) => {
     const tous = profils()
     const ligne = tous[slot] || null
     const methode = (options.method || 'GET').toUpperCase()
-    const vue = l => espaceProfil.vueProfil(l, { retour: RETOUR })
+    const vue = l => espaceProfil.vueProfil(l, VOYAGE)
 
     if (!profil[2]) {
       return {
@@ -339,6 +350,8 @@ export const reponseDemo = async (chemin, options = {}, session) => {
         regimesDisponibles: espaceProfil.REGIMES,
         validiteMois: espaceProfil.VALIDITE_MOIS_APRES_RETOUR,
         conservationScanJours: espaceProfil.CONSERVATION_SCAN_JOURS,
+        questions: QUESTIONS,
+        questionsLues: true,
         profil: vue(ligne),
         precedent: !ligne && v.moi ? { misAJourLe: '2025-05-02T10:00:00Z', pieceNumeroFin: '4521', pieceType: 'passeport' } : null,
       }
@@ -347,11 +360,16 @@ export const reponseDemo = async (chemin, options = {}, session) => {
     if (profil[2] === 'profil') {
       let nouvelle
       if (corps.reprendre) {
-        nouvelle = { piece_type: 'passeport', piece_numero_chiffre: 'demo', piece_numero_fin: '4521', piece_expiration: '2029-11-30', piece_pays: 'FR', regimes: ['vegetarien', 'sans_gluten'], allergies: 'Arachides (allergie sévère)', urgence_nom: 'Julien Rousseau', urgence_lien: 'Conjoint', urgence_telephone: '+33 6 11 22 33 44' }
+        // Réponses aux questions : propres à chaque voyage, jamais reprises.
+        nouvelle = { piece_type: 'passeport', piece_numero_chiffre: 'demo', piece_numero_fin: '4521', piece_expiration: '2029-11-30', piece_pays: 'FR', regimes: ['vegetarien', 'sans_gluten'], allergies: 'Arachides (allergie sévère)', urgence_nom: 'Julien Rousseau', urgence_lien: 'Conjoint', urgence_telephone: '+33 6 11 22 33 44', telephone: '+33 6 24 55 18 03', reponses: ligne?.reponses || {} }
       }
       else {
+        const { reponses, erreurs } = espaceProfil.fusionnerReponses(QUESTIONS, corps.reponses, ligne?.reponses)
+        if (Object.keys(erreurs).length) throw erreurDemo(400, 'Certaines réponses ne sont pas valables.', { erreurs })
         nouvelle = {
           ...ligne,
+          reponses,
+          telephone: corps.telephone || null,
           piece_type: corps.pieceType || null,
           piece_expiration: corps.pieceExpiration || null,
           piece_pays: corps.piecePays || null,

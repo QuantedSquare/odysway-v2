@@ -263,8 +263,45 @@ liste toutes les places que le compte peut remplir sur ses voyages à venir.
     (une fois par jour, là où le cronjob des options l'est déjà).
 - **Régime** (puces de la maquette, « Je mange de tout » exclusif), allergies,
   **contact d'urgence** (nom, lien, téléphone), champ libre.
+- **Téléphone** du voyageur lui-même (`traveler_profiles.telephone`), facultatif, dans
+  le bloc pièce d'identité.
+- **Questions propres au voyage** (lot L3, branche `claude/espace-profil-questions`) :
+  saisies voyage par voyage dans le Studio, onglet « Espace Voyageur » du voyage,
+  champ `questionsVoyageurs` — { `libelle`, `cle` stable (`^[a-z][a-z0-9_]{1,39}$`,
+  unique), `aide`, `type` `choix|texte|nombre`, `options` (choix, ≥ 2), `unite` /
+  `min` / `max` (nombre), `obligatoire` }, 20 au plus. Ex. Népal : pointure +
+  prêt de crampons, taille de veste XS–XL, poids pour le portage, puja ou lodge.
+  - Lues par `espaceProfils.questionsDuVoyage(slug)` (slug de la date, sinon du deal ;
+    API Sanity sans CDN, cache 60 s par instance), nettoyées par
+    `espaceProfil.normaliserQuestions` (une question invalide est écartée).
+  - Réponses dans `traveler_profiles.reponses` (jsonb clé → valeur), validées par
+    `espaceProfil.fusionnerReponses` : choix parmi les options, nombre (virgule
+    acceptée) dans [min, max], texte ≤ 500. Une valeur vide efface la réponse ; une
+    clé inconnue est ignorée ; les réponses à une question **retirée** du voyage
+    sont gardées. Réponse invalide → 400 `{ erreurs: { cle: message } }`.
+  - **Changer la clé** d'une question perd ses réponses ; **renommer un choix** rend
+    les réponses qui le citaient « hors choix » (comptées comme manquantes, montrées
+    telles quelles à l'équipe avec `horsChoix: true`).
+  - Sanity muet : la page le dit, la complétude fait comme s'il n'y avait pas de
+    question, et enregistrer des réponses répond 503 (le reste du profil passe).
+  - Non reprises d'un voyage à l'autre (« Reprendre mes informations »).
+- **Complétude** (`espaceProfil.completude`) : `manques` ⊂ `piece`, `regime`,
+  `urgence`, `questions` (questions **obligatoires** sans réponse valable, détail dans
+  `questionsManquantes`), et `pourcentage` pour la jauge : pièce, régime, contact
+  d'urgence = un bloc chacun, les questions obligatoires = un 4e bloc au prorata,
+  arrondi vers le bas ; 100 si et seulement si `complet`. Les listes (fiche dossier,
+  `GET /espace/profils`) transmettent `resumeCompletude` { complet, manques,
+  pourcentage, expireTropTot }. La fiche de la place affiche le pourcentage et
+  « Dernière modification le … ». Le téléphone et les questions facultatives ne
+  comptent pas.
+- **Équipe** (`vueEquipe`, `GET /ulysse/dates/:dateId/profils`) : `telephone`, et
+  `reponses` = une ligne par question actuelle du voyage { cle, libelle, type, unite,
+  obligatoire, valeur (null si sans réponse), horsChoix } ; `date.questions` donne la
+  liste des questions (colonnes d'un export), `date.questionsLues` faux si Sanity
+  n'a pas répondu.
 - **Reprise** : si la personne a rempli un profil pour un voyage précédent, l'espace
-  propose de le reprendre (tout sauf la copie de la pièce).
+  propose de le reprendre (tout sauf la copie de la pièce et les réponses aux
+  questions du voyage).
 - **AC** : « Passeport reçu » (110) et « Régime alimentaire reçu » (111) passent à
   `||Oui||` quand **tous** les voyageurs du dossier sont renseignés. Jamais décochés.
 - Tableau de bord : ligne « Profils voyageurs » dans la check-list, alerte si une

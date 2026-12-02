@@ -4,6 +4,8 @@ import { z } from 'zod'
 //
 // `pieceNumero` absent = numéro inchangé (le navigateur ne le connaît jamais :
 // il ne reçoit que les 4 derniers caractères) ; `null` = numéro effacé.
+// `reponses` : réponses aux questions du voyage (clé → valeur), forme seule ici ;
+// la validation contre les questions du voyage est dans espaceProfil.fusionnerReponses.
 
 const texte = (max: number) => z.string().trim().max(max).nullable().optional()
   .transform(v => (v ? v : null))
@@ -20,7 +22,12 @@ export const profilVoyageurSchema = z.object({
   urgenceNom: texte(120),
   urgenceLien: texte(60),
   urgenceTelephone: texte(40),
+  telephone: texte(40),
   notes: texte(2000),
+  reponses: z.record(
+    z.string().max(40),
+    z.union([z.string().max(1000), z.number(), z.null()]),
+  ).refine(r => Object.keys(r).length <= 40, 'Trop de réponses.').optional(),
 })
 
 export type TypeProfilVoyageur = z.infer<typeof profilVoyageurSchema>

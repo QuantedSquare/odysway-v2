@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createClient } from '@sanity/client'
 import { createError } from 'h3'
 
 // Profils voyageurs de l'Espace Voyageur : lecture, enregistrement, copie de
@@ -36,6 +37,52 @@ const placeModifiable = async (client, dealId, slot) => {
 }
 
 const retourDuDossier = dossier => String(dossier.date?.return_date || dossier.deal.return_date || '').slice(0, 10) || null
+const slugDuDossier = dossier => dossier.date?.travel_slug || dossier.deal.slug || null
+
+// ── Questions propres au voyage (Sanity `voyage.questionsVoyageurs`) ────────
+// Lues sur l'API (pas le CDN) : une question ajoutée dans le Studio apparaît
+// à la minute. Cache court par instance : une page de profil et la liste
+// « Mon profil » relisent le même voyage plusieurs fois.
+const CACHE_QUESTIONS_MS = 60 * 1000
+const cacheQuestions = new Map()
+
+/**
+ * Questions normalisées du voyage publié `slug` ; [] s'il n'en a pas ou pas de
+ * slug ; null si Sanity ne répond pas (l'appelant décide : la complétude fait
+ * comme s'il n'y en avait pas, l'enregistrement de réponses est refusé).
+ */
+const questionsDuVoyage = async (slug) => {
+  if (!slug) return []
+  const enCache = cacheQuestions.get(slug)
+  if (enCache && enCache.expire > Date.now()) return enCache.questions
+  try {
+    const config = useRuntimeConfig()
+    const client = createClient({
+      projectId: config.public.sanity.projectId,
+      dataset: config.public.sanity.dataset,
+      apiVersion: config.public.sanity.apiVersion,
+      useCdn: false,
+      perspective: 'published',
+    })
+    const brut = await client.fetch(
+      '*[_type == "voyage" && slug.current == $slug][0].questionsVoyageurs[]{ cle, libelle, aide, type, options, unite, min, max, obligatoire }',
+      { slug },
+    )
+    const questions = espaceProfil.normaliserQuestions(brut)
+    cacheQuestions.set(slug, { questions, expire: Date.now() + CACHE_QUESTIONS_MS })
+    return questions
+  }
+  catch (err) {
+    console.error(`[espace/profil] questions du voyage ${slug} illisibles`, err instanceof Error ? err.message : err)
+    return null
+  }
+}
+
+/** Ce que la complétude d'un profil du dossier doit connaître du voyage. */
+const voyageDuDossier = async (dossier) => {
+  const questions = await questionsDuVoyage(slugDuDossier(dossier))
+  return { retour: retourDuDossier(dossier), questions: questions || [], questionsLues: questions !== null }
+}
 
 const lireProfil = async (placeId) => {
   const { data, error } = await supabase.from('traveler_profiles').select('*').eq('deal_traveler_id', placeId).maybeSingle()
@@ -67,9 +114,23 @@ const journal = async (placeId, action, client, scanPath) => {
 /**
  * Enregistre le formulaire (déjà validé par profilVoyageurSchema).
  * Le numéro de pièce n'est touché que s'il est fourni : absent = inchangé.
+ * `reponses` absent = réponses inchangées ; sinon fusionnées avec celles déjà
+ * rangées (espaceProfil.fusionnerReponses), contre les questions du voyage.
+ * @param {{ questions: Array|null }} voyage questions du voyage (null = Sanity muet)
  */
-const enregistrer = async ({ client, place, estMoi, corps }) => {
+const enregistrer = async ({ client, place, estMoi, corps, voyage }) => {
   const existant = await lireProfil(place.id)
+  let reponses = existant?.reponses || {}
+  if (corps.reponses && Object.keys(corps.reponses).length) {
+    if (!voyage?.questionsLues) {
+      throw createError({ statusCode: 503, statusMessage: 'Les questions du voyage sont momentanément indisponibles : réessayez dans un instant.' })
+    }
+    const fusion = espaceProfil.fusionnerReponses(voyage.questions, corps.reponses, reponses)
+    if (Object.keys(fusion.erreurs).length) {
+      throw createError({ statusCode: 400, statusMessage: 'Certaines réponses ne sont pas valables.', data: { erreurs: fusion.erreurs } })
+    }
+    reponses = fusion.reponses
+  }
   const ligne = {
     deal_traveler_id: place.id,
     user_id: estMoi ? client.id : (existant?.user_id || null),
@@ -81,7 +142,9 @@ const enregistrer = async ({ client, place, estMoi, corps }) => {
     urgence_nom: corps.urgenceNom,
     urgence_lien: corps.urgenceLien,
     urgence_telephone: corps.urgenceTelephone,
+    telephone: corps.telephone,
     notes: corps.notes,
+    reponses,
     updated_by: client.id,
     updated_at: new Date().toISOString(),
   }
@@ -105,11 +168,14 @@ const enregistrer = async ({ client, place, estMoi, corps }) => {
   return data
 }
 
-/** Recopie le profil du voyage précédent de la personne (sans la copie de pièce). */
+/**
+ * Recopie le profil du voyage précédent de la personne (sans la copie de pièce
+ * ni les réponses aux questions : elles sont propres à chaque voyage).
+ */
 const reprendrePrecedent = async ({ client, place }) => {
   const precedent = await profilPrecedent(client.id, place.id)
   if (!precedent) throw createError({ statusCode: 404, statusMessage: 'Aucun profil précédent à reprendre.' })
-  const champs = ['piece_type', 'piece_numero_chiffre', 'piece_numero_fin', 'piece_expiration', 'piece_pays', 'regimes', 'allergies', 'urgence_nom', 'urgence_lien', 'urgence_telephone', 'notes']
+  const champs = ['piece_type', 'piece_numero_chiffre', 'piece_numero_fin', 'piece_expiration', 'piece_pays', 'regimes', 'allergies', 'urgence_nom', 'urgence_lien', 'urgence_telephone', 'telephone', 'notes']
   const ligne = Object.fromEntries(champs.map(c => [c, precedent[c]]))
   const { data, error } = await supabase.from('traveler_profiles').upsert({
     ...ligne,
@@ -190,8 +256,8 @@ const completudesDuDossier = async (dossier) => {
   const { data: profils, error: e2 } = await supabase.from('traveler_profiles').select('*').in('deal_traveler_id', ids)
   echec(e2, 'profils du dossier')
   const parPlace = new Map((profils || []).map(p => [p.deal_traveler_id, p]))
-  const retour = retourDuDossier(dossier)
-  return Object.fromEntries(ids.map(id => [id, espaceProfil.completude(parPlace.get(id) || null, { retour })]))
+  const voyage = await voyageDuDossier(dossier)
+  return Object.fromEntries(ids.map(id => [id, espaceProfil.completude(parPlace.get(id) || null, voyage)]))
 }
 
 /**
@@ -222,7 +288,7 @@ const dateIntrouvable = () => createError({ statusCode: 404, statusMessage: 'Dat
 
 const reservationsDeLaDate = async (dateId) => {
   const { data: date, error } = await supabase.from('travel_dates')
-    .select('id, return_date, deleted, is_test').eq('id', dateId).maybeSingle()
+    .select('id, travel_slug, return_date, deleted, is_test').eq('id', dateId).maybeSingle()
   echec(error, 'lecture de la date')
   if (!date || date.deleted || date.is_test) throw dateIntrouvable()
   const { data: resas, error: e2 } = await supabase.from('booked_dates')
@@ -242,8 +308,13 @@ const reservationsDeLaDate = async (dateId) => {
  */
 const profilsDeLaDate = async (dateId, acteur) => {
   const { date, resas } = await reservationsDeLaDate(dateId)
+  // Questions du voyage : libellés des réponses pour Ulysse. Sanity muet = sans
+  // libellés ni questions dans la complétude, la liste reste lisible.
+  const lues = await questionsDuVoyage(date.travel_slug)
+  const questions = lues || []
+  const enTete = { id: date.id, retour: date.return_date, questions, questionsLues: lues !== null }
   const dealIds = [...new Set(resas.map(r => Number(r.deal_id)))]
-  if (!dealIds.length) return { date: { id: date.id, retour: date.return_date }, reservations: [], synthese: { voyageurs: 0, complets: 0, expirentTropTot: 0, sansProfil: 0 } }
+  if (!dealIds.length) return { date: enTete, reservations: [], synthese: { voyageurs: 0, complets: 0, expirentTropTot: 0, sansProfil: 0 } }
 
   const { data: deals, error } = await supabase.from('activecampaign_deals')
     .select('id, contact, nb_traveler').in('id', dealIds)
@@ -308,7 +379,7 @@ const profilsDeLaDate = async (dateId, acteur) => {
       dateNaissance: place.birthdate,
       titulaire: place.is_holder,
       compte: Boolean(place.user_id),
-      profil: p ? espaceProfil.vueEquipe(p, { numero, numeroIllisible, retour: date.return_date }) : null,
+      profil: p ? espaceProfil.vueEquipe(p, { numero, numeroIllisible, retour: date.return_date, questions }) : null,
     }
   }
 
@@ -336,7 +407,7 @@ const profilsDeLaDate = async (dateId, acteur) => {
 
   const tous = reservations.flatMap(r => r.voyageurs)
   return {
-    date: { id: date.id, retour: date.return_date },
+    date: enTete,
     reservations,
     synthese: {
       voyageurs: tous.length,
@@ -365,6 +436,9 @@ export default {
   BUCKET,
   placeModifiable,
   retourDuDossier,
+  slugDuDossier,
+  questionsDuVoyage,
+  voyageDuDossier,
   lireProfil,
   profilPrecedent,
   enregistrer,

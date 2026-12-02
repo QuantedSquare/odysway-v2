@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
         prenom: v.firstname,
         nom: v.lastname,
         moi: v.user_id === client.id || (dossier.role === 'titulaire' && v.is_holder),
-        completude: { complet: c.complet, manques: c.manques, expireTropTot: c.expireTropTot },
+        completude: espaceProfil.resumeCompletude(c),
       })
     }
   }

@@ -11,6 +11,7 @@ export default defineEventHandler(async (event) => {
   const client = await espaceAuth.requireClient(event)
   const { dossier, place, estMoi } = await espaceProfils.placeModifiable(client, event.context.params.dealId, event.context.params.slot)
   const body = await readBody(event).catch(() => null)
+  const voyage = await espaceProfils.voyageDuDossier(dossier)
 
   let profil
   if (body?.reprendre === true) {
@@ -22,9 +23,9 @@ export default defineEventHandler(async (event) => {
     if (!parsed.success) {
       throw createError({ statusCode: 400, statusMessage: 'Formulaire invalide.', data: { champs: parsed.error.issues.map(i => i.path.join('.')) } })
     }
-    profil = await espaceProfils.enregistrer({ client, place, estMoi, corps: parsed.data })
+    profil = await espaceProfils.enregistrer({ client, place, estMoi, corps: parsed.data, voyage })
   }
 
   await espaceProfils.majCasesAC(dossier)
-  return { profil: espaceProfil.vueProfil(profil, { retour: espaceProfils.retourDuDossier(dossier) }) }
+  return { profil: espaceProfil.vueProfil(profil, voyage) }
 })

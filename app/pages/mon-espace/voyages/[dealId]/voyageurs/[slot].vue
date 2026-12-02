@@ -31,6 +31,35 @@
         </p>
       </div>
 
+      <v-card
+        class="pa-4"
+        variant="tonal"
+        :color="profil.completude.complet ? 'green' : 'primary'"
+      >
+        <div class="d-flex align-center ga-3 mb-2">
+          <span class="text-subtitle-1 font-weight-bold">Profil complété à {{ profil.completude.pourcentage || 0 }} %</span>
+          <v-spacer />
+          <span
+            class="text-caption"
+            data-test="derniere-modification"
+          >{{ profil.misAJourLe ? `Dernière modification le ${formatDate(profil.misAJourLe, 'D MMMM YYYY')}` : 'Jamais enregistré' }}</span>
+        </div>
+        <v-progress-linear
+          :model-value="profil.completude.pourcentage || 0"
+          :color="profil.completude.complet ? 'green' : 'primary'"
+          bg-opacity="0.15"
+          height="8"
+          rounded
+          aria-label="Complétude du profil"
+        />
+        <p
+          v-if="resteAFaire"
+          class="text-caption mt-2 mb-0"
+        >
+          Reste à compléter : {{ resteAFaire }}.
+        </p>
+      </v-card>
+
       <v-alert
         v-if="donnees.precedent && !repris"
         type="info"
@@ -173,6 +202,20 @@
               clearable
             />
           </v-col>
+          <v-col
+            cols="12"
+            sm="6"
+          >
+            <v-text-field
+              v-model="form.telephone"
+              :label="donnees.voyageur.moi ? 'Mon téléphone portable' : 'Téléphone portable'"
+              type="tel"
+              autocomplete="tel"
+              variant="outlined"
+              hint="Pour vous joindre pendant le voyage (facultatif)."
+              persistent-hint
+            />
+          </v-col>
         </v-row>
 
         <div class="label mt-2 mb-2">
@@ -311,6 +354,91 @@
         </v-row>
       </v-card>
 
+      <v-card
+        v-if="donnees.questions?.length"
+        id="questions"
+        class="pa-5"
+      >
+        <h2 class="text-subtitle-1 font-weight-bold mb-1">
+          Questions pour votre voyage
+        </h2>
+        <p class="text-caption text-primary-light-2 mb-4">
+          Posées par notre équipe pour préparer ce voyage : matériel, portage, activités sur place.
+        </p>
+        <div
+          v-for="q in donnees.questions"
+          :key="q.cle"
+          class="mb-5"
+          :data-question="q.cle"
+        >
+          <div class="d-flex align-baseline ga-2 mb-1">
+            <span class="text-body-1 font-weight-medium">{{ q.libelle }}</span>
+            <span
+              v-if="!q.obligatoire"
+              class="text-caption text-primary-light-2"
+            >Facultatif</span>
+          </div>
+          <p
+            v-if="q.aide"
+            class="text-caption text-primary-light-2 mb-2"
+          >
+            {{ q.aide }}
+          </p>
+          <template v-if="q.type === 'choix'">
+            <v-chip-group
+              v-model="form.reponses[q.cle]"
+              filter
+              column
+              selected-class="text-primary"
+            >
+              <v-chip
+                v-for="o in q.options"
+                :key="o"
+                :value="o"
+                variant="outlined"
+              >
+                {{ o }}
+              </v-chip>
+            </v-chip-group>
+            <div
+              v-if="erreursReponses[q.cle]"
+              class="text-caption text-error"
+            >
+              {{ erreursReponses[q.cle] }}
+            </div>
+          </template>
+          <v-text-field
+            v-else-if="q.type === 'nombre'"
+            v-model="form.reponses[q.cle]"
+            inputmode="decimal"
+            variant="outlined"
+            density="comfortable"
+            class="champ-nombre"
+            :suffix="q.unite || undefined"
+            :error-messages="erreursReponses[q.cle] || []"
+            :aria-label="q.libelle"
+          />
+          <v-textarea
+            v-else
+            v-model="form.reponses[q.cle]"
+            variant="outlined"
+            rows="2"
+            auto-grow
+            counter="500"
+            :error-messages="erreursReponses[q.cle] || []"
+            :aria-label="q.libelle"
+          />
+        </div>
+      </v-card>
+      <v-alert
+        v-else-if="donnees.questionsLues === false"
+        type="info"
+        variant="tonal"
+        density="compact"
+      >
+        Les questions propres à ce voyage ne peuvent pas s'afficher pour le moment. Revenez un peu plus tard pour y répondre.
+      </v-alert>
+
       <v-card class="pa-5">
         <h2 class="text-subtitle-1 font-weight-bold mb-3">
           Ce qu'il faut savoir {{ donnees.voyageur.moi ? 'sur moi' : `sur ${donnees.voyageur.prenom || 'ce voyageur'}` }}
@@ -380,11 +508,25 @@ const form = reactive({
   urgenceNom: '',
   urgenceLien: '',
   urgenceTelephone: '',
+  telephone: '',
   notes: '',
+  reponses: {},
 })
+const erreursReponses = ref({})
 
 const profil = computed(() => donnees.value?.profil || { completude: {} })
 const pieceAlerte = computed(() => !profil.value.completude.piece || profil.value.completude.expireTropTot)
+
+const MANQUES = { piece: 'la pièce d\'identité', regime: 'les préférences alimentaires', urgence: 'le contact d\'urgence' }
+const resteAFaire = computed(() => {
+  const c = profil.value.completude
+  if (!c.manques?.length) return ''
+  return c.manques.map((m) => {
+    if (m !== 'questions') return MANQUES[m]
+    const n = c.questionsManquantes?.length || 0
+    return n > 1 ? `${n} questions sur le voyage` : 'une question sur le voyage'
+  }).filter(Boolean).join(', ')
+})
 
 const texteErreur = err => err?.data?.statusMessage || err?.statusMessage || 'Une erreur est survenue. Réessayez dans un instant.'
 
@@ -399,8 +541,16 @@ const remplir = (p) => {
     urgenceNom: p.urgenceNom,
     urgenceLien: p.urgenceLien,
     urgenceTelephone: p.urgenceTelephone,
+    telephone: p.telephone,
     notes: p.notes,
+    // Une entrée par question actuelle du voyage (null = sans réponse).
+    // Nombres affichés à la française (« 68,5 ») : le serveur lit la virgule.
+    reponses: Object.fromEntries((donnees.value?.questions || []).map((q) => {
+      const v = p.reponses?.[q.cle] ?? null
+      return [q.cle, q.type === 'nombre' && typeof v === 'number' ? String(v).replace('.', ',') : v]
+    })),
   })
+  erreursReponses.value = {}
   modifierNumero.value = false
 }
 
@@ -421,6 +571,10 @@ const enregistrer = async () => {
   enCours.value = 'enregistrer'
   try {
     const corps = { ...form }
+    // Toutes les questions actuelles, vides comprises : vider un champ efface la
+    // réponse. Rien si les questions n'ont pas pu être lues.
+    corps.reponses = donnees.value.questionsLues === false ? undefined : { ...form.reponses }
+    erreursReponses.value = {}
     // Numéro absent = inchangé : le navigateur ne connaît jamais l'ancien.
     if (!modifierNumero.value && donnees.value.profil.pieceNumeroFin) delete corps.pieceNumero
     else if (!corps.pieceNumero) corps.pieceNumero = donnees.value.profil.pieceNumeroFin ? null : undefined
@@ -432,6 +586,7 @@ const enregistrer = async () => {
       : { type: 'success', texte: p.completude.complet ? 'Profil enregistré et complet. Merci !' : 'Profil enregistré. Il reste des informations à compléter.' }
   }
   catch (err) {
+    erreursReponses.value = err?.data?.data?.erreurs || {}
     message.value = { type: 'error', texte: texteErreur(err) }
   }
   finally {
@@ -541,6 +696,9 @@ onMounted(async () => {
 }
 .border-alerte {
   border: 1px solid rgb(var(--v-theme-yellow));
+}
+.champ-nombre {
+  max-width: 220px;
 }
 .numero :deep(input) {
   letter-spacing: 0.06em;

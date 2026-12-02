@@ -16,7 +16,7 @@ const props = defineProps({
   completude: { type: Object, required: true },
 })
 
-const MANQUES = { piece: 'pièce d\'identité', regime: 'régime', urgence: 'contact d\'urgence' }
+const MANQUES = { piece: 'pièce d\'identité', regime: 'régime', urgence: 'contact d\'urgence', questions: 'questions du voyage' }
 
 const libelle = computed(() => {
   const c = props.completude

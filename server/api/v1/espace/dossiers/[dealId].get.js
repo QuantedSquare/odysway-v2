@@ -75,7 +75,7 @@ export default defineEventHandler(async (event) => {
         // Le titulaire voit si chaque profil est complet, jamais son contenu ;
         // un invité ne voit que le sien.
         profil: titulaire || moi
-          ? (({ complet, manques, expireTropTot }) => ({ complet, manques, expireTropTot }))(completudes[v.id] || espaceProfil.completude(null))
+          ? espaceProfil.resumeCompletude(completudes[v.id] || espaceProfil.completude(null))
           : null,
         ...(titulaire
           ? {
