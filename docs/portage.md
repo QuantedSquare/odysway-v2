@@ -1,7 +1,7 @@
 # Portage : état des lieux technique
 
 Document de référence du chantier portage (fichier « Portage – Missions Alex », missions A à G).
-Mis à jour par chaque lot du plan. Dernière mise à jour : 03/12/2026 (Lot 0).
+Mis à jour par chaque lot du plan. Dernière mise à jour : 03/12/2026 (Lot 7a).
 
 Le portage : un **porteur** externe (prof de yoga, photographe, guide…) vend son propre séjour ;
 Odysway en est l'organisateur légal, encaisse et reverse. À terme le portage vivra uniquement sur
@@ -64,6 +64,66 @@ Voyages cochés portage (03/12/2026) : `benesta-in-the-city`, `retraite-yoga-au-
 `voyage-de-folie`, `the-icon-escape-marrakech`, `au-rythme-du-desert`, plus les tests `linda-test`
 (publié) et `alex-et-yuzu-au-japon`.
 
+## Dates portage dans Supabase (Lot 7a : E1, E2, E3 côté BMS, F4)
+
+Une date est « portage » quand `travel_dates.travel_type_prefix = 'PORTAGE'`. Ulysse (Lot 7b) la
+sélectionne ainsi, et filtre par porteur avec `porteur_ids` (ids Sanity des documents `porteur`).
+
+**Règles** (pures, `shared/portage.js`, testées dans `tests/unit/portage.test.mjs`) :
+
+- `prefixeTypeVoyage(voyage)` : `PORTAGE` si portage **et** sur-mesure seul (règle de la pipeline 7), sinon `GIR`, `PRIVAT` ou `SUR-MESURE` selon le premier type de disponibilité.
+- `champsTypeDate(voyage)` : `{ travel_type_prefix, porteur_ids }` ; `porteur_ids` vide hors portage.
+- `referencePortage({ porteurs, destination })` : « Portage - Nom du porteur - Destination », plusieurs porteurs joints par « & » (le premier est le principal). `referenceDatePortage(voyage)` garde une `bmsReference` Sanity déjà au bon format (on peut y mettre une ville : « Portage - Morgane Hilgers - Marrakech »), sinon la calcule avec `destinations[0]` ; `null` si le porteur n'est pas relié.
+- `majDatesFutures(dates, voyage, aujourdhui)` : dates à réécrire après un changement du voyage (futures, non supprimées, qui diffèrent).
+- `titreDossierDepart(prefixe, reference)` : début du titre du dossier de départ en pipeline 4 (« PORTAGE | Portage - … », suivi des dates).
+
+**Où c'est écrit** (I/O : `server/utils/datesVoyage.js`, lecture du voyage **publié**, sans jeton) :
+
+| Moment | Champs |
+|---|---|
+| Création (`POST /api/v1/booking/add-date`, aussi appelé par le pont Ulysse `creerDate`) | préfixe, `porteur_ids`, et `bms_reference` pour une date portage dont la référence est calculable |
+| Modification (`PUT /api/v1/booking/[slug]/date/[dateId]`) | préfixe et `porteur_ids` à chaque enregistrement |
+| Rattachement à un autre slug (même `PUT`) | recalculés pour le nouveau voyage, référence comprise (effacée si non calculable : `departures.js` la relit au premier paiement) |
+| Webhook Sanity (`revalidate.post.ts`, tout voyage publié) | préfixe et `porteur_ids` des dates **futures** non supprimées qui diffèrent ; journal `date_activity_log` (« Webhook Sanity ») ; la référence n'est pas touchée |
+| Premier paiement (`departures.js`) | inchangé : complète préfixe et référence s'ils sont vides |
+
+Ces valeurs ne viennent **jamais** du corps de la requête. Sanity injoignable ou slug inconnu : la date
+est créée ou modifiée sans y toucher. Tant que la migration `20261203190000_travel_dates_porteur_ids.sql`
+n'est pas appliquée, les écritures sont rejouées sans `porteur_ids` (avertissement dans les logs).
+
+Le voyage est lu par une projection minimale (`PROJECTION_VOYAGE_DATE`) : à remplacer par
+`contextePortage(slug)` (Lot 1b) quand il exposera aussi `availabilityTypes`, `bmsReference`, les ids des
+porteurs et la destination.
+
+**Liens** : les liens de réservation et de paiement passent par `travel_dates.id` (`date_id`,
+`/checkout?date_id=…`, `booked_dates.travel_date_id`), jamais par la référence BMS : la renommer ne casse rien.
+La référence n'apparaît que dans Ulysse et dans le titre du dossier de départ AC (pipeline 4), que le script
+de renommage met à jour.
+
+**Scripts** (dry-run par défaut, `--appliquer` après validation d'Alex, idempotents, `--rapport <fichier.md>`) :
+
+```bash
+node --env-file=.env scripts/portage-reprise-dates.mjs
+```
+
+Reprise F4 des 5 portages réels : préfixe, `porteur_ids`, référence de toutes leurs dates non supprimées,
+et liste des deals en pipeline 2 posés sur ces dates (à basculer en 7 à la main, le script ne déplace rien).
+
+```bash
+node --env-file=.env scripts/portage-renommage-references.mjs
+```
+
+Renommage E3 : `voyage.bmsReference` (publié, et brouillon s'il existe), `travel_dates.bms_reference` et
+titre AC des dossiers de départ pipeline 4, pour tous les voyages portage publiés (`--slug` pour en viser un).
+
+Relevé dry-run du 03/12/2026 : aucun porteur n'est encore relié dans Sanity (Lot 1 pas déployé), donc
+seule `the-icon-escape-marrakech` a une référence cible (déjà au bon format, posée sur sa date) ; la reprise
+poserait `PORTAGE` sur 3 dates (voyage-de-folie, the-icon-escape-marrakech, au-rythme-du-desert) ;
+aucun deal en pipeline 2 sur ces dates (10 deals, tous en 7). À relancer une fois les porteurs reliés.
+
+Tables de l'espace porteur odysway-v2 (`portage_porteurs`, `portage_pages`, `portage_propositions_dates`) :
+**gelées** (décision du 02/12/2026, E5 reportée), rien n'y est développé ni écrit de nouveau.
+
 ## Les 14 flux déjà en place (mission A2)
 
 Numéros de ligne : `functions/api/espace.js` du dépôt portage au commit `95a86bf` (02/12/2026), sauf mention contraire.
@@ -89,7 +149,7 @@ Numéros de ligne : `functions/api/espace.js` du dépôt portage au commit `95a8
 
 - **Deux sources pour la pipeline 7** : le code et l'automation 94 (voir plus haut). L'étape 86 n'est jamais posée par le code.
 - **Voyageurs portage absents de l'Espace Voyageur** : `dealVisible` (`server/utils/espaceVoyageur.js`) ne retient que la pipeline 2, ou la 1 avec réservation. Point à trancher avec l'équipe (plan, Lot 4).
-- **Préfixe PORTAGE** : seulement 2 dates l'ont (benesta, nyou). Les dates créées à la main n'en ont pas tant qu'aucun paiement n'est arrivé. Traité par le Lot 7a.
+- **Préfixe PORTAGE** : seulement 2 dates l'avaient (benesta, nyou), les dates créées à la main ne le recevaient qu'au premier paiement. Corrigé par le Lot 7a (voir « Dates portage dans Supabase ») ; reprise des dates existantes : `scripts/portage-reprise-dates.mjs`.
 - **Repli silencieux en pipeline 1** si Sanity est injoignable : une alerte Slack existe depuis le Lot 0.
 - **Titre de pipeline mixte dans le miroir** : « Partenaires » sur les anciennes lignes, « Portage » sur les nouvelles (pipeline renommée dans AC).
 

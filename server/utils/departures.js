@@ -2,7 +2,7 @@ import dayjs from 'dayjs'
 import { createClient } from '@sanity/client'
 import supabase from './supabase'
 import activecampaign from './activecampaign'
-import { prefixeTypeVoyage } from '#shared/portage.js'
+import { prefixeTypeVoyage, titreDossierDepart } from '#shared/portage.js'
 
 // Stage IDs for the "Gestions Départs" pipeline (ID 4)
 const STAGES = {
@@ -186,7 +186,7 @@ const handlePaymentForDeparture = async (bookedDate, travelTitle, contactId) => 
         .eq('id', travelDate.id)
     }
 
-    const departureTravelTitle = travelTypePrefix ? `${travelTypePrefix} | ${bmsReference}` : bmsReference
+    const departureTravelTitle = titreDossierDepart(travelTypePrefix, bmsReference)
 
     // Aggregate values from all paying clients on this date
     const enrichment = await computeDepartureEnrichment(travelDate.id, travelDate)

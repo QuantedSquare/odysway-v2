@@ -181,6 +181,16 @@ export default defineEventHandler(async (event) => {
       console.log(`⚠️  Unknown document type: ${documentType}`)
     }
 
+    // === Dates du voyage dans Supabase (portage, Lot 7a) ===
+    // `portage`, `availabilityTypes` ou `porteurs` ont pu changer : préfixe de
+    // type et porteurs des dates FUTURES sont recalculés depuis le document
+    // publié (seules les dates qui diffèrent sont réécrites). Le payload du
+    // webhook ne dit pas ce qui a changé, d'où une relecture à chaque voyage.
+    // Lancé maintenant, attendu avant de répondre ; ne lève jamais.
+    const datesVoyagePromise = documentType === 'voyage' && slug
+      ? datesVoyage.recalculerDatesFutures(slug, { attenteMs: 2000 })
+      : Promise.resolve(null)
+
     // === Update Algolia Index ===
     if (['voyage', 'destination', 'region'].includes(documentType)) {
       console.log('🔄 Triggering Algolia index update for type:', documentType)
@@ -291,6 +301,7 @@ export default defineEventHandler(async (event) => {
       const hasHits = revalidationResults.some(r => r.cacheStatus === 'HIT')
 
       return {
+        datesVoyage: await datesVoyagePromise,
         success: true,
         message: hasHits
           ? 'Webhook processed. Pages will update within 60 seconds via ISR.'
@@ -310,6 +321,7 @@ export default defineEventHandler(async (event) => {
     console.log('✓ Content updated, affected paths:', pathsToRevalidate)
 
     return {
+      datesVoyage: await datesVoyagePromise,
       success: true,
       message: 'Webhook received. Content will update within 60 seconds via ISR.',
       documentType,

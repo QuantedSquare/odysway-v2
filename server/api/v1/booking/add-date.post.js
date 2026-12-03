@@ -53,11 +53,15 @@ export default defineEventHandler(async (event) => {
   //   insertData.badges = insertData.badges.split(',').map(b => b.trim()).filter(Boolean)
   // }
 
-  const { data, error } = await supabase
+  // Préfixe de type, porteurs et (portage) référence BMS suivent le voyage
+  // Sanity publié : jamais lus du corps de la requête (shared/portage.js).
+  Object.assign(insertData, await datesVoyage.champsDate(insertData.travel_slug, { avecReference: true }))
+
+  const { data, error } = await datesVoyage.ecrireAvecRepli(insertData, champs => supabase
     .from('travel_dates')
-    .insert([insertData])
+    .insert([champs])
     .select('*')
-    .single()
+    .single())
   if (error) {
     throw createError({
       statusCode: 500,

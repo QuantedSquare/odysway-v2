@@ -41,9 +41,11 @@ export default defineEventHandler(async (event) => {
   // Rattacher la date à un autre voyage (Ulysse, dates « orphelines » dont le
   // slug ne correspond à aucun voyage Sanity). Le slug cible doit exister dans
   // Sanity : une date rattachée à un slug inconnu redeviendrait orpheline.
-  // La référence et le préfixe mis en cache par departures.js appartiennent à
-  // l'ancien voyage : on les efface, ils seront relus au prochain calcul.
-  if (body.travel_slug !== undefined && body.travel_slug !== slug) {
+  // Préfixe, porteurs et référence appartenaient à l'ancien voyage : on les
+  // recalcule pour le nouveau (plus bas). Une référence non calculable (voyage
+  // hors portage) est effacée, departures.js la relit au premier paiement.
+  const rattachement = body.travel_slug !== undefined && body.travel_slug !== slug
+  if (rattachement) {
     const cible = typeof body.travel_slug === 'string' ? body.travel_slug.trim() : ''
     if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,199}$/.test(cible)) {
       throw createError({ statusCode: 400, statusMessage: 'travel_slug invalide' })
@@ -65,6 +67,7 @@ export default defineEventHandler(async (event) => {
     updateFields.travel_slug = cible
     updateFields.bms_reference = null
     updateFields.travel_type_prefix = null
+    updateFields.porteur_ids = []
   }
 
   if (!Object.keys(updateFields).length) {
@@ -73,6 +76,11 @@ export default defineEventHandler(async (event) => {
       statusMessage: 'Aucun champ à mettre à jour',
     })
   }
+
+  // Préfixe de type et porteurs suivent le voyage Sanity publié à chaque
+  // modification ; la référence BMS seulement au rattachement. Sanity
+  // injoignable : on garde les valeurs en place (ou effacées au rattachement).
+  Object.assign(updateFields, await datesVoyage.champsDate(updateFields.travel_slug ?? slug, { avecReference: rattachement }))
 
   // Track "save" click: server-side timestamp + editor
   updateFields.updated_at = new Date().toISOString()
@@ -92,14 +100,14 @@ export default defineEventHandler(async (event) => {
     .single()
 
   // Convert badges from string to array if needed
-  const { data, error } = await supabase
+  const { data, error } = await datesVoyage.ecrireAvecRepli(updateFields, champs => supabase
     .from('travel_dates')
-    .update(updateFields)
+    .update(champs)
     .eq('id', dateId)
     .eq('travel_slug', slug)
     .eq('deleted', false)
     .select('*')
-    .single()
+    .single())
 
   if (error || !data) {
     throw createError({
@@ -112,7 +120,7 @@ export default defineEventHandler(async (event) => {
   if (current) {
     const changes = {}
     for (const key of Object.keys(updateFields)) {
-      if (key === 'updated_at' || key === 'last_editor' || key === 'bms_reference' || key === 'travel_type_prefix') continue
+      if (key === 'updated_at' || key === 'last_editor' || key === 'bms_reference' || key === 'travel_type_prefix' || key === 'porteur_ids') continue
       if (JSON.stringify(current[key]) !== JSON.stringify(updateFields[key])) {
         changes[key] = { old: current[key], new: updateFields[key] }
       }
