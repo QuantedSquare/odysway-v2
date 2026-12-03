@@ -2,6 +2,7 @@ import dayjs from 'dayjs'
 import { createClient } from '@sanity/client'
 import supabase from './supabase'
 import activecampaign from './activecampaign'
+import { prefixeTypeVoyage } from '#shared/portage.js'
 
 // Stage IDs for the "Gestions Départs" pipeline (ID 4)
 const STAGES = {
@@ -141,14 +142,6 @@ const assignContactToDepartureDeal = (departureDealId, contactId) => {
  * @param {string} travelTitle - The title of the travel (from the client deal)
  * @param {string|number} contactId - The ActiveCampaign contact ID of the paying traveler
  */
-const travelTypePrefixMap = {
-  groupe: 'GIR',
-  privatisation: 'PRIVAT',
-  custom: 'SUR-MESURE',
-  // Voyage « sur-mesure » marqué portage dans Sanity (accompagnateur externe).
-  portage: 'PORTAGE',
-}
-
 const handlePaymentForDeparture = async (bookedDate, travelTitle, contactId) => {
   try {
     const { data: travelDate, error: fetchError } = await supabase
@@ -177,13 +170,14 @@ const handlePaymentForDeparture = async (bookedDate, travelTitle, contactId) => 
       })
 
       const voyageFromSanity = await sanityClient.fetch(
-        `*[_type == "voyage" && slug.current == $slug][0]{ bmsReference, availabilityTypes, portage }`,
+        `*[_type == "voyage" && slug.current == $slug && !(_id in path("drafts.**"))][0]{ bmsReference, availabilityTypes, portage }`,
         { slug: travelDate.travel_slug },
       )
 
-      bmsReference = voyageFromSanity?.bmsReference || travelTitle
-      const availabilityType = voyageFromSanity?.portage ? 'portage' : voyageFromSanity?.availabilityTypes?.[0]
-      travelTypePrefix = availabilityType ? (travelTypePrefixMap[availabilityType] ?? null) : null
+      bmsReference = bmsReference || voyageFromSanity?.bmsReference || travelTitle
+      // Même règle que la pipeline AC 7 : PORTAGE seulement pour un voyage
+      // portage « sur-mesure » seul (shared/portage.js).
+      travelTypePrefix = travelTypePrefix || prefixeTypeVoyage(voyageFromSanity)
 
       // Cache for future payments on this date
       await supabase

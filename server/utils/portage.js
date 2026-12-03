@@ -26,7 +26,14 @@ const estVoyagePortage = async (slug) => {
     )
   }
   catch (err) {
-    console.error(`[portage] lecture Sanity impossible pour ${slug}:`, err instanceof Error ? err.message : err)
+    const message = err instanceof Error ? err.message : String(err)
+    console.error(`[portage] lecture Sanity impossible pour ${slug}:`, message)
+    // Sans alerte, un inscrit portage partirait en silence chez les prospects
+    // Odysway (pipeline 1). Ne lève jamais (slack.send avale ses erreurs).
+    slack.send(slack.urlPortage(),
+      `:warning: *Portage : Sanity injoignable, deal créé en pipeline 1*\n`
+      + `Voyage \`${slug}\` : s'il est en portage, déplacer le deal en pipeline 7 à la main.\n`
+      + `Erreur : ${message}`).catch(() => {})
     return false
   }
 }
