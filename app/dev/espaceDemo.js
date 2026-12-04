@@ -198,10 +198,10 @@ const RETOUR = '2027-03-25'
 // Questions du Népal, telles que le Studio les publierait (voyage.questionsVoyageurs),
 // passées par la vraie normalisation.
 const QUESTIONS = espaceProfil.normaliserQuestions([
-  { cle: 'pointure', libelle: 'Votre pointure', aide: 'Pour prévoir les crampons à votre taille.', type: 'nombre', unite: 'EU', min: 30, max: 50, obligatoire: true },
+  { cle: 'pointure', libelle: 'Votre pointure', aide: 'Pour prévoir les crampons à votre taille.', type: 'nombre', unite: 'EU', min: 30, max: 50, obligatoire: true, reutilisable: true },
   { cle: 'crampons', libelle: 'Souhaitez-vous qu\'on vous prête des crampons ?', type: 'choix', options: ['Oui, prêtez-m\'en', 'Non, j\'ai les miens'], obligatoire: true },
-  { cle: 'veste', libelle: 'Taille de veste en duvet', aide: 'Fournie pour les nuits en altitude.', type: 'choix', options: ['XS', 'S', 'M', 'L', 'XL'], obligatoire: true },
-  { cle: 'poids', libelle: 'Poids approximatif', aide: 'Pour répartir les charges entre les porteurs. Il ne sera communiqué qu\'au guide.', type: 'nombre', unite: 'kg', min: 20, max: 250, obligatoire: true },
+  { cle: 'veste', libelle: 'Taille de veste en duvet', aide: 'Fournie pour les nuits en altitude.', type: 'choix', options: ['XS', 'S', 'M', 'L', 'XL'], obligatoire: true, reutilisable: true },
+  { cle: 'poids', libelle: 'Poids approximatif', aide: 'Pour répartir les charges entre les porteurs. Il ne sera communiqué qu\'au guide.', type: 'nombre', unite: 'kg', min: 20, max: 250, obligatoire: true, reutilisable: true },
   { cle: 'puja', libelle: 'Cérémonie puja au monastère de Tengboche', type: 'choix', options: ['J\'y participe', 'Je préfère rester au lodge'], obligatoire: true },
   { cle: 'remarque', libelle: 'Autre chose à signaler pour le trek ?', type: 'texte', obligatoire: false },
 ])
@@ -360,8 +360,11 @@ export const reponseDemo = async (chemin, options = {}, session) => {
     if (profil[2] === 'profil') {
       let nouvelle
       if (corps.reprendre) {
-        // Réponses aux questions : propres à chaque voyage, jamais reprises.
-        nouvelle = { piece_type: 'passeport', piece_numero_chiffre: 'demo', piece_numero_fin: '4521', piece_expiration: '2029-11-30', piece_pays: 'FR', regimes: ['vegetarien', 'sans_gluten'], allergies: 'Arachides (allergie sévère)', urgence_nom: 'Julien Rousseau', urgence_lien: 'Conjoint', urgence_telephone: '+33 6 11 22 33 44', telephone: '+33 6 24 55 18 03', reponses: ligne?.reponses || {} }
+        // Profil du voyage précédent (Maroc) : seules les réponses aux questions
+        // `reutilisable` de même clé, encore valables, sont reprises — ici la
+        // pointure et la veste ; « XXL » ne serait pas repris, « crampons » non plus.
+        const precedentes = { pointure: 38, veste: 'S', crampons: 'Non, j\'ai les miens', cheval: 'Oui' }
+        nouvelle = { piece_type: 'passeport', piece_numero_chiffre: 'demo', piece_numero_fin: '4521', piece_expiration: '2029-11-30', piece_pays: 'FR', regimes: ['vegetarien', 'sans_gluten'], allergies: 'Arachides (allergie sévère)', urgence_nom: 'Julien Rousseau', urgence_lien: 'Conjoint', urgence_telephone: '+33 6 11 22 33 44', telephone: '+33 6 24 55 18 03', reponses: espaceProfil.reponsesAReprendre(QUESTIONS, precedentes, ligne?.reponses) }
       }
       else {
         const { reponses, erreurs } = espaceProfil.fusionnerReponses(QUESTIONS, corps.reponses, ligne?.reponses)

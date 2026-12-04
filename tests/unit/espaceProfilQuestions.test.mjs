@@ -4,14 +4,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import espaceProfil from '../../server/utils/espaceProfil.js'
 
-const { normaliserQuestions, lireReponse, fusionnerReponses, questionsManquantes, completude, resumeCompletude, vueProfil, vueEquipe, reponsesLisibles } = espaceProfil
+const { normaliserQuestions, lireReponse, fusionnerReponses, reponsesAReprendre, questionsManquantes, completude, resumeCompletude, vueProfil, vueEquipe, reponsesLisibles } = espaceProfil
 
 // Questions du Népal, telles que le Studio les publie.
 const NEPAL = [
-  { cle: 'pointure', libelle: 'Votre pointure', type: 'nombre', unite: 'EU', min: 30, max: 50, obligatoire: true },
+  { cle: 'pointure', libelle: 'Votre pointure', type: 'nombre', unite: 'EU', min: 30, max: 50, obligatoire: true, reutilisable: true },
   { cle: 'crampons', libelle: 'Prêt de crampons', type: 'choix', options: ['Oui, prêtez-m\'en', 'Non, j\'ai les miens'], obligatoire: true },
-  { cle: 'veste', libelle: 'Taille de veste', type: 'choix', options: ['XS', 'S', 'M', 'L', 'XL'], obligatoire: true },
-  { cle: 'poids', libelle: 'Poids approximatif', aide: 'Pour répartir les charges des porteurs.', type: 'nombre', unite: 'kg', min: 20, max: 250, obligatoire: true },
+  { cle: 'veste', libelle: 'Taille de veste', type: 'choix', options: ['XS', 'S', 'M', 'L', 'XL'], obligatoire: true, reutilisable: true },
+  { cle: 'poids', libelle: 'Poids approximatif', aide: 'Pour répartir les charges des porteurs.', type: 'nombre', unite: 'kg', min: 20, max: 250, obligatoire: true, reutilisable: true },
   { cle: 'puja', libelle: 'Cérémonie puja', type: 'choix', options: ['J\'y participe', 'Je reste au lodge'], obligatoire: false },
   { cle: 'remarque', libelle: 'Autre chose à nous dire ?', type: 'texte' },
 ]
@@ -24,8 +24,9 @@ const PROFIL_COMPLET = {
 
 test('normaliserQuestions : nettoie et écarte les questions inutilisables', () => {
   assert.equal(questions.length, 6)
-  assert.deepEqual(questions[0], { cle: 'pointure', libelle: 'Votre pointure', aide: null, type: 'nombre', options: [], unite: 'EU', min: 30, max: 50, obligatoire: true })
+  assert.deepEqual(questions[0], { cle: 'pointure', libelle: 'Votre pointure', aide: null, type: 'nombre', options: [], unite: 'EU', min: 30, max: 50, obligatoire: true, reutilisable: true })
   assert.equal(questions[5].obligatoire, false)
+  assert.equal(questions[1].reutilisable, false)
   assert.equal(questions[5].unite, null)
 
   const brut = [
@@ -37,7 +38,7 @@ test('normaliserQuestions : nettoie et écarte les questions inutilisables', () 
     { cle: 'ok', libelle: 'Doublon', type: 'texte' },
   ]
   assert.deepEqual(normaliserQuestions(brut), [
-    { cle: 'ok', libelle: 'Question', aide: null, type: 'choix', options: ['A', 'B'], unite: null, min: null, max: null, obligatoire: false },
+    { cle: 'ok', libelle: 'Question', aide: null, type: 'choix', options: ['A', 'B'], unite: null, min: null, max: null, obligatoire: false, reutilisable: false },
   ])
   assert.deepEqual(normaliserQuestions(null), [])
   assert.deepEqual(normaliserQuestions('nimporte'), [])
@@ -69,6 +70,25 @@ test('fusionnerReponses : questions actuelles seulement, vide = effacé, ancienn
   const r = fusionnerReponses(questions, { veste: 'XXL', poids: 5, crampons: 'Non, j\'ai les miens' }, {})
   assert.deepEqual(Object.keys(r.erreurs).sort(), ['poids', 'veste'])
   assert.deepEqual(fusionnerReponses(questions, null, null), { reponses: {}, erreurs: {} })
+})
+
+test('reponsesAReprendre : questions réutilisables, par clé, si la réponse vaut encore', () => {
+  // Profil d'un voyage précédent (Pérou) : mêmes clés pour certaines questions.
+  const precedentes = { pointure: 42, veste: 'XXL', poids: 300, crampons: 'Non, j\'ai les miens', taille_casque: 'M' }
+  assert.deepEqual(reponsesAReprendre(questions, precedentes), { pointure: 42 },
+    'veste : choix retiré ; poids : hors bornes ; crampons : non réutilisable ; taille_casque : pas une question actuelle')
+
+  // Réponse déjà donnée sur le nouveau profil : jamais écrasée.
+  assert.deepEqual(reponsesAReprendre(questions, { pointure: 42, veste: 'M' }, { pointure: 44, remarque: 'x' }), { pointure: 44, veste: 'M', remarque: 'x' })
+  // Une réponse vide sur le nouveau profil n'empêche pas la reprise.
+  assert.deepEqual(reponsesAReprendre(questions, { veste: 'S' }, { veste: null }), { veste: 'S' })
+  // Valeur reprise sous sa forme rangée (texte « 41,5 » → 41,5).
+  assert.deepEqual(reponsesAReprendre(questions, { pointure: '41,5' }), { pointure: 41.5 })
+  assert.deepEqual(reponsesAReprendre(questions, null, null), {})
+  assert.deepEqual(reponsesAReprendre([], { pointure: 42 }), {})
+  const actuelles = { remarque: 'x' }
+  reponsesAReprendre(questions, { pointure: 42 }, actuelles)
+  assert.deepEqual(actuelles, { remarque: 'x' }, 'pas de mutation')
 })
 
 test('questionsManquantes : attendues sans réponse valable', () => {

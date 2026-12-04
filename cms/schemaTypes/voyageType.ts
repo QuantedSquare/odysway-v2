@@ -727,6 +727,17 @@ export const voyageType = defineType({
               }),
             },
             {
+              name: 'reutilisable',
+              title: 'Réponse personnelle, reprise d\'un voyage à l\'autre',
+              type: 'boolean',
+              description:
+                'Ex. pointure, taille de veste. Quand le voyageur reprend son profil d\'un voyage précédent, '
+                + 'la réponse est recopiée si ce voyage-là posait une question de MÊME CLÉ : gardez la même clé '
+                + 'd\'un voyage à l\'autre (ex. « pointure »). Une réponse qui ne vaut plus (choix retiré, nombre '
+                + 'hors bornes) n\'est pas reprise.',
+              initialValue: false,
+            },
+            {
               name: 'obligatoire',
               title: 'Réponse attendue',
               type: 'boolean',
@@ -735,10 +746,10 @@ export const voyageType = defineType({
             },
           ],
           preview: {
-            select: { title: 'libelle', type: 'type', cle: 'cle', obligatoire: 'obligatoire' },
-            prepare: ({ title, type, cle, obligatoire }: any) => ({
+            select: { title: 'libelle', type: 'type', cle: 'cle', obligatoire: 'obligatoire', reutilisable: 'reutilisable' },
+            prepare: ({ title, type, cle, obligatoire, reutilisable }: any) => ({
               title: title || '(question sans libellé)',
-              subtitle: [{ choix: 'Choix', texte: 'Texte', nombre: 'Nombre' }[type as string] || type, cle, obligatoire ? 'attendue' : null].filter(Boolean).join(' · '),
+              subtitle: [{ choix: 'Choix', texte: 'Texte', nombre: 'Nombre' }[type as string] || type, cle, obligatoire ? 'attendue' : null, reutilisable ? 'reprise' : null].filter(Boolean).join(' · '),
             }),
           },
         },

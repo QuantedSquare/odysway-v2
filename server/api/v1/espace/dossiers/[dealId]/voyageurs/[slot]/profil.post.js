@@ -4,7 +4,8 @@ import { createError, defineEventHandler, readBody, setResponseHeaders } from 'h
 //
 //   POST /api/v1/espace/dossiers/:dealId/voyageurs/:slot/profil
 //   corps : profilVoyageurSchema  — ou { reprendre: true } pour recopier le
-//   profil du voyage précédent de la personne (hors copie de pièce).
+//   profil du voyage précédent de la personne (hors copie de pièce ; des
+//   réponses aux questions, seulement celles marquées `reutilisable`).
 
 export default defineEventHandler(async (event) => {
   setResponseHeaders(event, { 'cache-control': 'no-store, private' })
@@ -16,7 +17,7 @@ export default defineEventHandler(async (event) => {
   let profil
   if (body?.reprendre === true) {
     if (!estMoi) throw createError({ statusCode: 400, statusMessage: 'Seule la personne peut reprendre son propre profil.' })
-    profil = await espaceProfils.reprendrePrecedent({ client, place })
+    profil = await espaceProfils.reprendrePrecedent({ client, place, voyage })
   }
   else {
     const parsed = profilVoyageurSchema.safeParse(body || {})

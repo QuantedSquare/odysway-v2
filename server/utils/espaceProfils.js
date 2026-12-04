@@ -65,7 +65,7 @@ const questionsDuVoyage = async (slug) => {
       perspective: 'published',
     })
     const brut = await client.fetch(
-      '*[_type == "voyage" && slug.current == $slug][0].questionsVoyageurs[]{ cle, libelle, aide, type, options, unite, min, max, obligatoire }',
+      '*[_type == "voyage" && slug.current == $slug][0].questionsVoyageurs[]{ cle, libelle, aide, type, options, unite, min, max, obligatoire, reutilisable }',
       { slug },
     )
     const questions = espaceProfil.normaliserQuestions(brut)
@@ -169,14 +169,21 @@ const enregistrer = async ({ client, place, estMoi, corps, voyage }) => {
 }
 
 /**
- * Recopie le profil du voyage précédent de la personne (sans la copie de pièce
- * ni les réponses aux questions : elles sont propres à chaque voyage).
+ * Recopie le profil du voyage précédent de la personne (sans la copie de pièce).
+ * Des réponses aux questions, seules celles des questions actuelles marquées
+ * `reutilisable` sont reprises, par clé identique, si elles valent encore
+ * (espaceProfil.reponsesAReprendre) ; une réponse déjà donnée ici reste. Sanity
+ * muet (`voyage.questionsLues` faux) : le reste est repris, sans les réponses.
  */
-const reprendrePrecedent = async ({ client, place }) => {
+const reprendrePrecedent = async ({ client, place, voyage }) => {
   const precedent = await profilPrecedent(client.id, place.id)
   if (!precedent) throw createError({ statusCode: 404, statusMessage: 'Aucun profil précédent à reprendre.' })
   const champs = ['piece_type', 'piece_numero_chiffre', 'piece_numero_fin', 'piece_expiration', 'piece_pays', 'regimes', 'allergies', 'urgence_nom', 'urgence_lien', 'urgence_telephone', 'telephone', 'notes']
   const ligne = Object.fromEntries(champs.map(c => [c, precedent[c]]))
+  if (voyage?.questionsLues && voyage.questions.some(q => q.reutilisable)) {
+    const actuel = await lireProfil(place.id)
+    ligne.reponses = espaceProfil.reponsesAReprendre(voyage.questions, precedent.reponses, actuel?.reponses)
+  }
   const { data, error } = await supabase.from('traveler_profiles').upsert({
     ...ligne,
     deal_traveler_id: place.id,

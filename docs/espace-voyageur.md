@@ -269,7 +269,7 @@ liste toutes les places que le compte peut remplir sur ses voyages à venir.
   saisies voyage par voyage dans le Studio, onglet « Espace Voyageur » du voyage,
   champ `questionsVoyageurs` — { `libelle`, `cle` stable (`^[a-z][a-z0-9_]{1,39}$`,
   unique), `aide`, `type` `choix|texte|nombre`, `options` (choix, ≥ 2), `unite` /
-  `min` / `max` (nombre), `obligatoire` }, 20 au plus. Ex. Népal : pointure +
+  `min` / `max` (nombre), `obligatoire`, `reutilisable` }, 20 au plus. Ex. Népal : pointure +
   prêt de crampons, taille de veste XS–XL, poids pour le portage, puja ou lodge.
   - Lues par `espaceProfils.questionsDuVoyage(slug)` (slug de la date, sinon du deal ;
     API Sanity sans CDN, cache 60 s par instance), nettoyées par
@@ -284,7 +284,14 @@ liste toutes les places que le compte peut remplir sur ses voyages à venir.
     telles quelles à l'équipe avec `horsChoix: true`).
   - Sanity muet : la page le dit, la complétude fait comme s'il n'y avait pas de
     question, et enregistrer des réponses répond 503 (le reste du profil passe).
-  - Non reprises d'un voyage à l'autre (« Reprendre mes informations »).
+  - **Reprise d'un voyage à l'autre** (« Reprendre mes informations ») : seulement
+    les questions actuelles cochées **`reutilisable`** dans le Studio (« Réponse
+    personnelle » : pointure, taille de veste…), **par clé identique** — d'où la
+    consigne de garder la même clé d'un voyage à l'autre. `espaceProfil.reponsesAReprendre`
+    ne reprend que les réponses qui valent encore contre la question ACTUELLE (choix
+    toujours proposé, nombre dans les bornes) et n'écrase jamais une réponse déjà
+    donnée sur le nouveau profil ; le reste est ignoré sans erreur. Sanity muet : le
+    reste du profil est repris, sans les réponses.
 - **Complétude** (`espaceProfil.completude`) : `manques` ⊂ `piece`, `regime`,
   `urgence`, `questions` (questions **obligatoires** sans réponse valable, détail dans
   `questionsManquantes`), et `pourcentage` pour la jauge : pièce, régime, contact
@@ -300,8 +307,8 @@ liste toutes les places que le compte peut remplir sur ses voyages à venir.
   liste des questions (colonnes d'un export), `date.questionsLues` faux si Sanity
   n'a pas répondu.
 - **Reprise** : si la personne a rempli un profil pour un voyage précédent, l'espace
-  propose de le reprendre (tout sauf la copie de la pièce et les réponses aux
-  questions du voyage).
+  propose de le reprendre (tout sauf la copie de la pièce ; des réponses aux
+  questions, seulement les `reutilisable`, voir ci-dessus).
 - **AC** : « Passeport reçu » (110) et « Régime alimentaire reçu » (111) passent à
   `||Oui||` quand **tous** les voyageurs du dossier sont renseignés. Jamais décochés.
 - Tableau de bord : ligne « Profils voyageurs » dans la check-list, alerte si une

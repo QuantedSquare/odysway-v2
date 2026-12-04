@@ -56,7 +56,7 @@ const nombreOuNull = v => (typeof v === 'number' && Number.isFinite(v) ? v : nul
  * libellé, d'un type inconnu, en doublon, ou « choix » avec moins de deux
  * options est écartée (le Studio les refuse déjà, mais un brouillon publié
  * avant la validation reste possible).
- * @returns {Array<{ cle, libelle, aide, type, options, unite, min, max, obligatoire }>}
+ * @returns {Array<{ cle, libelle, aide, type, options, unite, min, max, obligatoire, reutilisable }>}
  */
 const normaliserQuestions = (brut) => {
   const vues = new Set()
@@ -81,6 +81,7 @@ const normaliserQuestions = (brut) => {
       min: type === 'nombre' ? nombreOuNull(q.min) : null,
       max: type === 'nombre' ? nombreOuNull(q.max) : null,
       obligatoire: q.obligatoire === true,
+      reutilisable: q.reutilisable === true,
     })
     if (questions.length === QUESTIONS_MAX) break
   }
@@ -145,6 +146,27 @@ const reponseValable = (question, valeur) => {
   if (valeur === null || valeur === undefined || valeur === '') return false
   const r = lireReponse(question, valeur)
   return !r.erreur && r.valeur !== null
+}
+
+/**
+ * Réponses du profil d'un voyage précédent à recopier dans le nouveau
+ * (« Reprendre mes informations ») : seulement les questions ACTUELLES marquées
+ * `reutilisable`, dont la clé figure dans l'ancien profil et dont la valeur vaut
+ * encore pour la question telle qu'elle est (choix toujours proposé, nombre
+ * dans les bornes). Le reste est ignoré sans erreur. Une réponse déjà donnée
+ * sur le nouveau profil n'est jamais écrasée.
+ * @returns {object} réponses fusionnées (nouvel objet)
+ */
+const reponsesAReprendre = (questionsActuelles, reponsesPrecedentes, reponsesActuelles = {}) => {
+  const reponses = { ...(reponsesActuelles && typeof reponsesActuelles === 'object' ? reponsesActuelles : {}) }
+  const anciennes = reponsesPrecedentes && typeof reponsesPrecedentes === 'object' ? reponsesPrecedentes : {}
+  for (const q of questionsActuelles || []) {
+    if (!q.reutilisable || !Object.hasOwn(anciennes, q.cle)) continue
+    if (reponses[q.cle] !== undefined && reponses[q.cle] !== null && reponses[q.cle] !== '') continue
+    const r = lireReponse(q, anciennes[q.cle])
+    if (!r.erreur && r.valeur !== null) reponses[q.cle] = r.valeur
+  }
+  return reponses
 }
 
 /** Clés des questions attendues sans réponse valable (choix renommé depuis = sans réponse). */
@@ -313,6 +335,7 @@ export default {
   normaliserQuestions,
   lireReponse,
   fusionnerReponses,
+  reponsesAReprendre,
   questionsManquantes,
   completude,
   resumeCompletude,
