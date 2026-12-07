@@ -25,7 +25,13 @@ export default defineCachedEventHandler(async (event) => {
   if (process.env.CAL_API_KEY) headers.Authorization = `Bearer ${process.env.CAL_API_KEY}`
 
   try {
+    // Échecs réseau intermittents vers api.cal.com depuis Vercel (« fetch
+    // failed », 26 le 07/12/2026) : un nouvel essai court, avec un délai borné
+    // pour ne pas retenir le rendu de la page voyage.
     const res = await $fetch(CAL_API_URL, {
+      timeout: 5000,
+      retry: 1,
+      retryDelay: 300,
       headers,
       query: {
         username,
@@ -46,7 +52,8 @@ export default defineCachedEventHandler(async (event) => {
     return { timeZone: TIME_ZONE, slots }
   }
   catch (error) {
-    console.error('Cal.com slots error:', error?.statusCode, error?.data || error?.message)
+    // Avertissement, pas erreur : la page retombe sur l'embed Cal.com.
+    console.warn('Cal.com slots indisponibles:', error?.statusCode ?? 'réseau', error?.data?.message || error?.message)
     // Pas de créneaux ≠ page cassée : le composant retombe sur « Voir tous les créneaux ».
     return { timeZone: TIME_ZONE, slots: [] }
   }

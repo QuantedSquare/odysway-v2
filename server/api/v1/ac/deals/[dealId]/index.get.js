@@ -35,10 +35,20 @@ export default defineEventHandler(async (event) => {
     }
   }
   catch (err) {
-    console.log('Error getting one deal', err, dealId)
+    if (activecampaign.estIntrouvable(err) || err?.statusCode === 404) {
+      // Deal supprimé dans AC : une réponse attendue, pas une panne du tunnel.
+      // Le `code` dit au hook funnelErrorHook de ne pas alerter Slack en
+      // « fatal » (16 alertes le 07/12/2026 pour des deals supprimés).
+      throw createError({
+        statusCode: 404,
+        statusMessage: 'Deal introuvable',
+        data: { code: 'AC_DEAL_INTROUVABLE', dealId },
+      })
+    }
+    console.error('Error getting one deal', dealId, err?.message || err)
     throw createError({
       statusCode: 400,
-      statusMessage: 'Error getting one deal', err,
+      statusMessage: 'Error getting one deal',
     })
   }
 })

@@ -181,6 +181,9 @@ const transformDealForAPI = (flatDeal) => {
   }
 }
 
+// L'objet n'existe pas (ou plus) dans AC : réponse 404 d'ActiveCampaign.
+const estIntrouvable = error => error?.response?.status === 404
+
 // API Request Method
 const apiRequest = async (endpoint, method = 'get', data = null) => {
   try {
@@ -198,13 +201,21 @@ const apiRequest = async (endpoint, method = 'get', data = null) => {
   }
   catch (error) {
     // console.log('=======API Error in activecampaign.js=======', error)
-    if (error.response && error.response.status === 422) {
-      console.error(`VALIDATION ERROR in ${endpoint}:`, JSON.stringify(error.response.data, null, 2))
+    if (estIntrouvable(error)) {
+      // Un deal ou un contact supprimé dans AC : l'appelant décide (la plupart
+      // le traitent). Trois lignes d'erreur par 404 noyaient les logs Vercel
+      // (constat du 07/12/2026 : 16 deals supprimés, ~200 lignes par jour).
+      console.warn(`[AC] 404 ${method.toUpperCase()} ${endpoint}`)
     }
-    console.error(`API Error in ${endpoint}:`, error.message)
-    if (error.response) {
-      console.error('Response status:', error.response.status)
-      console.error('Response data:', JSON.stringify(error.response.data, null, 2))
+    else {
+      if (error.response && error.response.status === 422) {
+        console.error(`VALIDATION ERROR in ${endpoint}:`, JSON.stringify(error.response.data, null, 2))
+      }
+      console.error(`API Error in ${endpoint}:`, error.message)
+      if (error.response) {
+        console.error('Response status:', error.response.status)
+        console.error('Response data:', JSON.stringify(error.response.data, null, 2))
+      }
     }
     // Les appelants loguent l'erreur entière : en-têtes et requête brute
     // portent le token AC.
@@ -773,6 +784,7 @@ const createMinimalDeal = async ({ email, firstname, lastname, phone, isoContact
 
 export default {
   // --- Utils ---
+  estIntrouvable,
   handleCustomFields: deal => handleCustomFields(deal, customFieldsMapDeal), // A Checker
   handleContactCustomFields: contact => handleCustomFields(contact.fieldValues, customFieldsMapContact), // A Checker
   transformDealForAPI,

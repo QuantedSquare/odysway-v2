@@ -40,6 +40,7 @@ export default defineEventHandler(async (event) => {
     let contact = {}
     let customFields = {}
     let acLookupFailed = false
+    let dealIntrouvable = false
     try {
       const deal = await activecampaign.getDealById(row.deal_id)
       customFields = await activecampaign.getDealCustomFields(row.deal_id)
@@ -63,19 +64,27 @@ export default defineEventHandler(async (event) => {
       }
     }
     catch (err) {
-      // On distingue « AC injoignable » de « deal réellement sans email » :
-      // c'est précisément cette confusion qui faisait perdre des réservations.
-      acLookupFailed = true
       contact = { name: '', email: '' }
-      console.error(`[booked.get] lookup AC échoué dealId=${row.deal_id}:`, err.message)
+      if (activecampaign.estIntrouvable(err)) {
+        // Deal supprimé dans AC sans que le webhook l'ait répercuté. On le
+        // signale au BMS (bandeau) sans rien supprimer : un GET ne mute rien.
+        dealIntrouvable = true
+      }
+      else {
+        // On distingue « AC injoignable » de « deal réellement sans email » :
+        // c'est précisément cette confusion qui faisait perdre des réservations.
+        acLookupFailed = true
+        console.error(`[booked.get] lookup AC échoué dealId=${row.deal_id}:`, err.message)
+      }
     }
     return {
       ...row,
       ...contact,
       // Orpheline = le deal existe côté AC mais n'a pas d'email. Si le lookup a
       // échoué, on ne sait rien : ce n'est pas une orpheline.
-      orphan: !acLookupFailed && !contact.email?.trim(),
+      orphan: !acLookupFailed && !dealIntrouvable && !contact.email?.trim(),
       acLookupFailed,
+      dealIntrouvable,
       nbTravelers: customFields.nbTravelers,
       alreadyPaid: customFields.alreadyPaid,
       restToPay: customFields.restToPay,

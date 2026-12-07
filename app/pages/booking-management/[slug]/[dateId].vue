@@ -61,6 +61,21 @@
         </div>
       </v-alert>
 
+      <!-- Deals supprimés dans AC, réservation encore active -->
+      <v-alert
+        v-if="dealIntrouvableTravelers.length"
+        type="error"
+        variant="tonal"
+        class="mb-4"
+      >
+        <strong>{{ dealIntrouvableTravelers.length }} réservation(s) dont le deal n'existe plus dans ActiveCampaign
+          (deal {{ dealIntrouvableTravelers.map(t => t.deal_id).join(', ') }}).</strong>
+        <div class="text-body-2">
+          Le deal a été supprimé sans que la réservation suive. Supprimez-la depuis la liste si elle est bien
+          obsolète : ses places comptent encore sur la date.
+        </div>
+      </v-alert>
+
       <!-- Header -->
       <v-row class="align-center mb-4">
         <v-col
@@ -1096,6 +1111,7 @@ const deletedTravelers = ref([])
 // Réservations dont le deal AC existe mais n'a pas d'email. booked.get.js les
 // supprimait en dur pendant un simple GET ; elles sont désormais signalées ici.
 const orphanTravelers = ref([])
+const dealIntrouvableTravelers = ref([])
 const loading = ref(true)
 const sanity = useSanity()
 const snackbar = ref(false)
@@ -1194,6 +1210,7 @@ const fetchDetails = async () => {
     prospectTravelers.value = active.filter(traveler => traveler.booked_places === 0)
     deletedTravelers.value = (travelers || []).filter(t => t.deleted)
     orphanTravelers.value = active.filter(t => t.orphan)
+    dealIntrouvableTravelers.value = active.filter(t => t.dealIntrouvable)
   }
   finally {
     loading.value = false

@@ -41,8 +41,26 @@ export default defineEventHandler(async (event) => {
           }
         }
         catch (err) {
+          // Deal supprimé dans AC sans que le webhook « deal supprimé » soit
+          // arrivé : la réservation restait active et ce 404 revenait chaque
+          // nuit. Sans paiement enregistré sur la ligne, on applique ce que le
+          // webhook aurait fait (soft delete, restaurable depuis la corbeille).
+          if (activecampaign.estIntrouvable(err)) {
+            if (row.transaction_id) {
+              console.warn(`[cron] option expirée ${row.id} : deal ${row.deal_id} introuvable dans AC mais transaction ${row.transaction_id} enregistrée, ligne conservée`)
+              continue
+            }
+            try {
+              await dealSupprime.retirer(row.deal_id, { source: 'cron_option_expiree_deal_introuvable' })
+              console.log(`[cron] option expirée ${row.id} : deal ${row.deal_id} introuvable dans AC, réservation supprimée (soft)`)
+            }
+            catch (removeErr) {
+              console.error('[cron] retrait du deal introuvable échoué', row.deal_id, removeErr?.message || removeErr)
+            }
+            continue
+          }
           // If we can't verify alreadyPaid, do not delete.
-          console.error('Error fetching ActiveCampaign data for expired option', row.deal_id, err)
+          console.error('Error fetching ActiveCampaign data for expired option', row.deal_id, err?.message || err)
           continue
         }
 
