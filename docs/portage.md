@@ -1,7 +1,7 @@
 # Portage : état des lieux technique
 
 Document de référence du chantier portage (fichier « Portage – Missions Alex », missions A à G).
-Mis à jour par chaque lot du plan. Dernière mise à jour : 03/12/2026 (Lot 7a).
+Mis à jour par chaque lot du plan. Dernière mise à jour : 08/12/2026 (Lot 7a).
 
 Le portage : un **porteur** externe (prof de yoga, photographe, guide…) vend son propre séjour ;
 Odysway en est l'organisateur légal, encaisse et reverse. À terme le portage vivra uniquement sur
@@ -48,11 +48,19 @@ ne les y crée pas lui-même. Toute règle « deal portage » qui ne lit que San
 
 Relevé du 03/12/2026 (miroir `activecampaign_deals` et `deal_historique`).
 
+**Décision d'Alex du 08/12/2026** : `immersion-armoni` (Sataya, Marion Aulong), `stage-chant-grece` et
+`koh-samui-training-camp-dom` **sont des portages**. À faire, après validation du dry-run
+`scripts/portage-reprise-dates.mjs` (section « Voyages à passer en portage ») :
+cocher `portage` dans Sanity (les trois sont déjà « sur-mesure » seul), relier leur fiche porteur
+(champ `porteurs`, PR #338), puis basculer en pipeline 7 leurs deals encore en 1 ou 2 (66 au 08/12/2026 :
+36 Sataya, 28 chant Grèce, 2 Koh Samui), à la main. Une fois cochés, le webhook Sanity pose `PORTAGE` et
+les porteurs sur leurs dates futures ; relancer ensuite le script avec `--slug` pour la référence.
+
 | Slug | Coché portage (Sanity) | Comment les deals arrivent en 7 | Deals en 7 | À décider |
 |---|---|---|---|---|
-| `immersion-armoni` (« Nager avec les dauphins sauvages de Sataya… avec Marion Aulong ») | Non | Bascule 2 → 7 les 16 et 18-19/11 (à la main ou automation), puis, depuis le 19/11, création en 1 → 7/87 en 1 à 5 s (automation 94) | ≈ 20 | Est-ce un portage ? Si oui : cocher `portage` (la page passe de `/sur-mesure/` à `/portage/`, avec une redirection 302 automatique) et relier le porteur. Sinon : sortir le voyage de l'automation et rebasculer les deals en 2. |
-| `stage-chant-grece` | Non | Bascule 2 → 7 le 16/11 (31 deals) et le 20/11 (2 deals, 6 h après création) | 34 | Même question. Référence BMS « [TRIBUS] Grèce ». |
-| `koh-samui-training-camp-dom` | Non | Bascule 2 → 7 le 16/11 (7 deals) ; les deals créés avant l'automation sont restés en 1/2 | 7 | Même question. |
+| `immersion-armoni` (« Nager avec les dauphins sauvages de Sataya… avec Marion Aulong ») | Non (à cocher) | Bascule 2 → 7 les 16 et 18-19/11 (à la main ou automation), puis, depuis le 19/11, création en 1 → 7/87 en 1 à 5 s (automation 94) | ≈ 20 | **Décidé (08/12) : portage.** Cocher `portage` (la page passe de `/sur-mesure/` à `/portage/`, avec une redirection 302 automatique), relier le porteur, basculer les deals restés en 1/2. |
+| `stage-chant-grece` | Non (à cocher) | Bascule 2 → 7 le 16/11 (31 deals) et le 20/11 (2 deals, 6 h après création) | 34 | **Décidé (08/12) : portage.** Référence BMS « [TRIBUS] Grèce » à renommer au format portage. |
+| `koh-samui-training-camp-dom` | Non (à cocher) | Bascule 2 → 7 le 16/11 (7 deals) ; les deals créés avant l'automation sont restés en 1/2 | 7 | **Décidé (08/12) : portage.** |
 | `sejour-trek-bien-etre-maroc` | Document publié introuvable | Créé directement en 7/87 le 05/11 (le drapeau était coché à ce moment-là) | 1 | Voyage supprimé ou renommé ? Deal à classer. |
 | `benesta-in-the-city`, `retraite-yoga-au-maroc-nyou`, `the-icon-escape-marrakech` | Oui | Code du site (créés directement en 87) | — | Rien. |
 
@@ -108,6 +116,9 @@ node --env-file=.env scripts/portage-reprise-dates.mjs
 
 Reprise F4 des 5 portages réels : préfixe, `porteur_ids`, référence de toutes leurs dates non supprimées,
 et liste des deals en pipeline 2 posés sur ces dates (à basculer en 7 à la main, le script ne déplace rien).
+Plus les 3 voyages décidés portage le 08/12/2026 et pas encore cochés dans Sanity : champs Sanity à poser,
+dates futures calculées comme si le voyage était coché, et tous leurs deals encore en pipeline 1 ou 2.
+Cette partie reste une simulation, jamais écrite, même avec `--appliquer`.
 
 ```bash
 node --env-file=.env scripts/portage-renommage-references.mjs
